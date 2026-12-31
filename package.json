@@ -19,13 +19,21 @@
     "db:deploy": "bun run --cwd apps/server db:deploy",
     "db:seed": "bun run --cwd apps/server db:seed",
     "db:reset": "bun run --cwd apps/server db:reset",
+    "db:cleanup-demo": "bun run --cwd apps/server db:cleanup-demo",
     "test": "bun run --cwd apps/server test",
     "installer:validate": "node installer/build/validate-powershell.mjs",
     "installer:test": "pwsh -NoProfile -File installer/build/test-common.ps1",
-    "installer:build": "node installer/build/build-offline-bundle.mjs"
+    "installer:build": "node installer/build/build-offline-bundle.mjs",
+    "verify:ui": "node scripts/verify/verify-ui.cjs",
+    "verify:phase2": "node scripts/verify/verify-phase2.cjs",
+    "verify:phase3": "node scripts/verify/verify-phase3.cjs",
+    "verify:actions": "node scripts/verify/verify-actions.cjs",
+    "verify:pagination": "node scripts/verify/verify-pagination.cjs",
+    "verify:all": "bun run verify:ui && bun run verify:phase2 && bun run verify:phase3 && bun run verify:actions && bun run verify:pagination"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
+    "puppeteer-core": "23.11.1",
     "typescript": "^5.7.2"
   },
   "engines": {

@@ -423,6 +423,44 @@ export interface DashboardSummaryResponse {
   data: DashboardSummary;
 }
 
+/* Inventory                                                                  */
+
+export type StockState = 'OUT' | 'LOW' | 'OK';
+
+export interface InventoryItem {
+  id: string;
+  sku: string;
+  name: string;
+  unit: Unit;
+  categoryId: string | null;
+  categoryName: string | null;
+  stockQuantity: number;
+  reorderLevel: number;
+  /** What the stock cost the shop when it was bought. */
+  purchasePrice: number;
+  /** What the stock is sold for. */
+  salePrice: number;
+  /** Stock on hand multiplied by the purchase price - the real value of the stock. */
+  costValue: number;
+  /** Stock on hand multiplied by the sale price - the value if it is all sold. */
+  retailValue: number;
+  state: StockState;
+  updatedAt: string;
+}
+
+export interface InventorySummary {
+  /** Number of products that carry stock. */
+  productCount: number;
+  /** Sum of all quantities on hand. */
+  totalQuantity: number;
+  /** The value of the stock at the purchase price. */
+  totalCostValue: number;
+  /** The value of the stock at the sale price. */
+  totalRetailValue: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Reports                                                                    */
 /* -------------------------------------------------------------------------- */

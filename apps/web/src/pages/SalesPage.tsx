@@ -1,7 +1,7 @@
 /**
  * Sales page - lists invoices recorded in the database.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus, Printer, RotateCcw } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
@@ -16,21 +16,42 @@ import { InvoicePrint } from '@/components/forms/InvoicePrint';
 import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { Paginated, Sale } from '@wholesale/types';
 
+const PAGE_SIZE = 25;
+
 export function SalesPage() {
   const { shop, user } = useAuth();
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [saleFormOpen, setSaleFormOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
+  const [returnSaleId, setReturnSaleId] = useState<string | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentSaleId, setPaymentSaleId] = useState<string | null>(null);
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
 
   const query = useQuery({
-    queryKey: ['sales', search],
+    queryKey: ['sales', search, page],
     queryFn: () =>
-      apiGetData<Paginated<Sale>>('/sales', { page: 1, pageSize: 50, search: search || undefined }),
+      apiGetData<Paginated<Sale>>('/sales', { page, pageSize: PAGE_SIZE, search: search || undefined }),
   });
 
+  // A new search always starts at the first page, otherwise the shop would
+  // stay on an empty page of the old result.
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
   const canRecord = user !== null;
+
+  const openPayment = (saleId: string): void => {
+    setPaymentSaleId(saleId);
+    setPaymentOpen(true);
+  };
+
+  const openReturn = (saleId: string | null): void => {
+    setReturnSaleId(saleId);
+    setReturnOpen(true);
+  };
 
   const columns: Column<Sale>[] = [
     {
@@ -91,9 +112,19 @@ export function SalesPage() {
               variant="ghost"
               size="sm"
               leftIcon={<Plus className="h-3.5 w-3.5" />}
-              onClick={() => setPaymentOpen(true)}
+              onClick={() => openPayment(sale.id)}
             >
               Pay
+            </Button>
+          ) : null}
+          {canRecord ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={() => openReturn(sale.id)}
+            >
+              Return
             </Button>
           ) : null}
         </div>
@@ -118,8 +149,13 @@ export function SalesPage() {
         emptyDescription="Invoices you record will be listed here with their payment status."
         searchValue={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Search by invoice number"
+        searchPlaceholder="Search by invoice number or customer"
         rowKey={(sale) => sale.id}
+        page={page}
+        pageSize={PAGE_SIZE}
+        totalPages={query.data?.totalPages}
+        total={query.data?.total}
+        onPageChange={setPage}
         toolbar={
           <div className="flex flex-wrap gap-2">
             <Button leftIcon={<Plus className="h-4 w-4" />} onClick={() => setSaleFormOpen(true)}>
@@ -128,7 +164,7 @@ export function SalesPage() {
             <Button
               variant="secondary"
               leftIcon={<RotateCcw className="h-4 w-4" />}
-              onClick={() => setReturnOpen(true)}
+              onClick={() => openReturn(null)}
             >
               Sale return
             </Button>
@@ -153,11 +189,17 @@ export function SalesPage() {
       />
 
       <SaleForm open={saleFormOpen} onClose={() => setSaleFormOpen(false)} />
-      <ReturnForm open={returnOpen} onClose={() => setReturnOpen(false)} type="sale" />
+      <ReturnForm
+        open={returnOpen}
+        onClose={() => setReturnOpen(false)}
+        type="sale"
+        initialSaleId={returnSaleId}
+      />
       <PaymentForm
         open={paymentOpen}
         onClose={() => setPaymentOpen(false)}
         initialDirection="RECEIVE"
+        initialSaleId={paymentSaleId}
       />
     </>
   );

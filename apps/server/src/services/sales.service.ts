@@ -34,9 +34,14 @@ async function nextInvoiceNumber(prefix: string): Promise<string> {
 }
 
 export async function listSales(options: { page: number; pageSize: number; search?: string }) {
+  // The shop searches an invoice by its number or by the name of the customer
+  // it belongs to, because that is what a counter person knows.
   const where = options.search
     ? {
-        invoiceNumber: { contains: options.search, mode: 'insensitive' as const },
+        OR: [
+          { invoiceNumber: { contains: options.search, mode: 'insensitive' as const } },
+          { customer: { name: { contains: options.search, mode: 'insensitive' as const } } },
+        ],
       }
     : {};
 

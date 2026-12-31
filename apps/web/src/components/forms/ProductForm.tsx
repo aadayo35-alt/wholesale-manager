@@ -124,12 +124,10 @@ export function ProductForm({ open, onClose, product }: ProductFormProps) {
           : item;
 
       const restoreProducts = patchCachedLists<Product>(queryClient, [['products']], apply);
-      const restoreInventory = patchCachedLists<Product>(queryClient, [['inventory']], apply);
 
       return {
         restore: () => {
           restoreProducts();
-          restoreInventory();
         },
       };
     },

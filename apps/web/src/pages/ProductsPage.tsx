@@ -1,7 +1,7 @@
 /**
  * Products page.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
@@ -12,19 +12,38 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { ProductForm } from '@/components/forms/ProductForm';
 import { formatCurrency, formatNumber } from '@/lib/format';
-import type { Paginated, Product } from '@wholesale/types';
+import type { Category, Paginated, Product } from '@wholesale/types';
+
+const PAGE_SIZE = 25;
 
 export function ProductsPage() {
   const { user } = useAuth();
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [categoryId, setCategoryId] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
 
-  const productsQuery = useQuery({
-    queryKey: ['products', search],
-    queryFn: () =>
-      apiGetData<Paginated<Product>>('/products', { page: 1, pageSize: 50, search: search || undefined }),
+  const categoriesQuery = useQuery({
+    queryKey: ['categories'],
+    queryFn: () => apiGetData<Category[]>('/categories'),
   });
+
+  const productsQuery = useQuery({
+    queryKey: ['products', search, page, categoryId],
+    queryFn: () =>
+      apiGetData<Paginated<Product>>('/products', {
+        page,
+        pageSize: PAGE_SIZE,
+        search: search || undefined,
+        categoryId: categoryId || undefined,
+      }),
+  });
+
+  // A new search or a new category always starts at the first page.
+  useEffect(() => {
+    setPage(1);
+  }, [search, categoryId]);
 
   const canEdit = user?.role === 'OWNER' || user?.role === 'MANAGER';
 
@@ -96,7 +115,7 @@ export function ProductsPage() {
           <div className="flex items-center justify-end gap-1">
             <ActiveToggle
               record={product}
-              queryKeys={[['products'], ['inventory']]}
+              queryKeys={[['products']]}
               path={`/products/${product.id}`}
               canEdit={canEdit}
             />
@@ -124,17 +143,40 @@ export function ProductsPage() {
       onRetry={() => void productsQuery.refetch()}
       emptyTitle="No products yet"
       emptyDescription="Add your first product to start tracking stock and sales."
-      searchValue={search}
-      onSearchChange={setSearch}
-      searchPlaceholder="Search by name or SKU"
-      rowKey={(product) => product.id}
-      toolbar={
-        canEdit ? (
-          <Button leftIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
-            Add product
-          </Button>
-        ) : null
-      }
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search by name or SKU"
+        rowKey={(product) => product.id}
+        page={page}
+        pageSize={PAGE_SIZE}
+        totalPages={productsQuery.data?.totalPages}
+        total={productsQuery.data?.total}
+        onPageChange={setPage}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="input w-auto min-w-[9rem] text-sm"
+              value={categoryId}
+              onChange={(event) => setCategoryId(event.target.value)}
+              aria-label="Filter by category"
+            >
+              <option value="">All categories</option>
+              {(categoriesQuery.data ?? [])
+                .filter((category) => category.isActive)
+                .map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+            </select>
+
+            {canEdit ? (
+              <Button leftIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
+                Add product
+              </Button>
+            ) : null}
+          </div>
+        }
       mobileCard={(product) => (
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">

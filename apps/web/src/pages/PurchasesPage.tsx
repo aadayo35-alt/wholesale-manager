@@ -1,9 +1,9 @@
 /**
  * Purchases page - lists purchase records received from suppliers.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, RotateCcw } from 'lucide-react';
+import { Plus, Printer, RotateCcw } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { DataListPage, type Column } from '@/components/data/DataListPage';
@@ -12,25 +12,49 @@ import { Button } from '@/components/ui/Button';
 import { PurchaseForm } from '@/components/forms/PurchaseForm';
 import { ReturnForm } from '@/components/forms/ReturnForm';
 import { PaymentForm } from '@/components/forms/PaymentForm';
+import { PurchasePrint } from '@/components/forms/PurchasePrint';
 import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { Paginated, Purchase } from '@wholesale/types';
 
+const PAGE_SIZE = 25;
+
 export function PurchasesPage() {
-  const { shop } = useAuth();
+  const { shop, user } = useAuth();
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [purchaseFormOpen, setPurchaseFormOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
+  const [returnPurchaseId, setReturnPurchaseId] = useState<string | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [paymentPurchaseId, setPaymentPurchaseId] = useState<string | null>(null);
+  const [billId, setBillId] = useState<string | null>(null);
 
   const query = useQuery({
-    queryKey: ['purchases', search],
+    queryKey: ['purchases', search, page],
     queryFn: () =>
       apiGetData<Paginated<Purchase>>('/purchases', {
-        page: 1,
-        pageSize: 50,
+        page,
+        pageSize: PAGE_SIZE,
         search: search || undefined,
       }),
   });
+
+  // A new search always starts at the first page.
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const canRecord = user !== null;
+
+  const openPayment = (purchaseId: string): void => {
+    setPaymentPurchaseId(purchaseId);
+    setPaymentOpen(true);
+  };
+
+  const openReturn = (purchaseId: string | null): void => {
+    setReturnPurchaseId(purchaseId);
+    setReturnOpen(true);
+  };
 
   const columns: Column<Purchase>[] = [
     {
@@ -80,20 +104,45 @@ export function PurchasesPage() {
     {
       key: 'actions',
       header: '',
-      render: (purchase) =>
-        purchase.balance > 0 ? (
+      render: (purchase) => (
+        <div className="flex justify-end gap-1">
           <Button
             variant="ghost"
             size="sm"
-            leftIcon={<Plus className="h-3.5 w-3.5" />}
-            onClick={() => setPaymentOpen(true)}
+            leftIcon={<Printer className="h-3.5 w-3.5" />}
+            onClick={() => setBillId(purchase.id)}
           >
-            Pay
+            Bill
           </Button>
-        ) : null,
+          {purchase.balance > 0 && canRecord ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => openPayment(purchase.id)}
+            >
+              Pay
+            </Button>
+          ) : null}
+          {canRecord ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={() => openReturn(purchase.id)}
+            >
+              Return
+            </Button>
+          ) : null}
+        </div>
+      ),
       className: 'text-right',
     },
   ];
+
+  if (billId) {
+    return <PurchasePrint purchaseId={billId} onClose={() => setBillId(null)} />;
+  }
 
   return (
     <>
@@ -107,8 +156,13 @@ export function PurchasesPage() {
         emptyDescription="Stock received from suppliers will be listed here."
         searchValue={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Search by reference number"
+        searchPlaceholder="Search by reference number or supplier"
         rowKey={(purchase) => purchase.id}
+        page={page}
+        pageSize={PAGE_SIZE}
+        totalPages={query.data?.totalPages}
+        total={query.data?.total}
+        onPageChange={setPage}
         toolbar={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -120,7 +174,7 @@ export function PurchasesPage() {
             <Button
               variant="secondary"
               leftIcon={<RotateCcw className="h-4 w-4" />}
-              onClick={() => setReturnOpen(true)}
+              onClick={() => openReturn(null)}
             >
               Purchase return
             </Button>
@@ -149,8 +203,18 @@ export function PurchasesPage() {
       />
 
       <PurchaseForm open={purchaseFormOpen} onClose={() => setPurchaseFormOpen(false)} />
-      <ReturnForm open={returnOpen} onClose={() => setReturnOpen(false)} type="purchase" />
-      <PaymentForm open={paymentOpen} onClose={() => setPaymentOpen(false)} initialDirection="PAY" />
+      <ReturnForm
+        open={returnOpen}
+        onClose={() => setReturnOpen(false)}
+        type="purchase"
+        initialPurchaseId={returnPurchaseId}
+      />
+      <PaymentForm
+        open={paymentOpen}
+        onClose={() => setPaymentOpen(false)}
+        initialDirection="PAY"
+        initialPurchaseId={paymentPurchaseId}
+      />
     </>
   );
 }

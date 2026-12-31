@@ -13,6 +13,7 @@ import { validate } from '../middleware/validate.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import * as catalogueController from '../controllers/catalogue.controller.js';
+import * as inventoryController from '../controllers/inventory.controller.js';
 import * as partiesController from '../controllers/parties.controller.js';
 import * as salesController from '../controllers/sales.controller.js';
 import * as purchasesController from '../controllers/purchases.controller.js';
@@ -40,6 +41,26 @@ catalogueRouter.put(
   asyncHandler(catalogueController.updateProduct),
 );
 catalogueRouter.delete('/products/:id', requireAuth, asyncHandler(catalogueController.deleteProduct));
+
+/**
+ * The stock of the shop.
+ *
+ * The list shows the value of the stock at the purchase price, the summary
+ * shows the totals of every product - not only of the page on the screen.
+ */
+export const inventoryRouter = Router();
+
+inventoryRouter.get(
+  '/inventory',
+  requireAuth,
+  validate({ query: listQuerySchema }),
+  asyncHandler(inventoryController.listInventory),
+);
+inventoryRouter.get(
+  '/inventory/summary',
+  requireAuth,
+  asyncHandler(inventoryController.getInventorySummary),
+);
 
 export const partiesRouter = Router();
 

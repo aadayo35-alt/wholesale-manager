@@ -31,8 +31,15 @@ async function nextReferenceNumber(prefix: string): Promise<string> {
 }
 
 export async function listPurchases(options: { page: number; pageSize: number; search?: string }) {
+  // The bill is searched by its reference number or by the name of the
+  // supplier, because that is what a shop knows about a purchase.
   const where = options.search
-    ? { referenceNumber: { contains: options.search, mode: 'insensitive' as const } }
+    ? {
+        OR: [
+          { referenceNumber: { contains: options.search, mode: 'insensitive' as const } },
+          { supplier: { name: { contains: options.search, mode: 'insensitive' as const } } },
+        ],
+      }
     : {};
 
   const [total, purchases] = await Promise.all([

@@ -57,9 +57,16 @@ export async function listCategories(): Promise<Category[]> {
   }));
 }
 
-export async function listProducts(options: { page: number; pageSize: number; search?: string; isActive?: boolean }) {
+export async function listProducts(options: {
+  page: number;
+  pageSize: number;
+  search?: string;
+  isActive?: boolean;
+  categoryId?: string;
+}) {
   const where = {
     ...(options.isActive === undefined ? {} : { isActive: options.isActive }),
+    ...(options.categoryId ? { categoryId: options.categoryId } : {}),
     ...(options.search
       ? {
           OR: [

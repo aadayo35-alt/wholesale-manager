@@ -5,7 +5,7 @@
  * When the installation has no records yet the dashboard shows an explicit
  * empty state - never placeholder numbers presented as real figures.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDownLeft,
@@ -24,10 +24,14 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { ErrorState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { Button } from '@/components/ui/Button';
 import { StatCard, type StatTone } from '@/components/dashboard/StatCard';
 import { RecentTransactions } from '@/components/dashboard/RecentTransactions';
 import { LowStockAlerts } from '@/components/dashboard/LowStockAlerts';
 import { SalesTrend } from '@/components/dashboard/SalesTrend';
+import { SaleForm } from '@/components/forms/SaleForm';
+import { PurchaseForm } from '@/components/forms/PurchaseForm';
+import { PaymentForm } from '@/components/forms/PaymentForm';
 import { formatDateTime } from '@/lib/format';
 import type { DashboardSummary } from '@wholesale/types';
 
@@ -38,11 +42,16 @@ const STAT_ICONS: Record<string, { icon: typeof Package; tone: StatTone }> = {
   customerReceivables: { icon: HandCoins, tone: 'red' },
   supplierPayables: { icon: Wallet, tone: 'navy' },
   totalStockValue: { icon: Coins, tone: 'slate' },
+  potentialProfit: { icon: TrendingUp, tone: 'green' },
 };
 
 export function DashboardPage() {
-  const { shop } = useAuth();
+  const { shop, user } = useAuth();
   const currency = shop?.currency ?? 'PKR';
+
+  const [saleOpen, setSaleOpen] = useState(false);
+  const [purchaseOpen, setPurchaseOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ['dashboard', 'summary'],
@@ -87,6 +96,31 @@ export function DashboardPage() {
           <span>Updated {formatDateTime(data.generatedAt)}</span>
         </div>
       </div>
+
+      {/* The three things a shop does all day, one tap away */}
+      {user ? (
+        <Card>
+          <CardBody className="flex flex-wrap gap-2 p-3 sm:p-4">
+            <Button leftIcon={<ShoppingCart className="h-4 w-4" />} onClick={() => setSaleOpen(true)}>
+              New sale
+            </Button>
+            <Button
+              variant="secondary"
+              leftIcon={<Truck className="h-4 w-4" />}
+              onClick={() => setPurchaseOpen(true)}
+            >
+              New purchase
+            </Button>
+            <Button
+              variant="secondary"
+              leftIcon={<HandCoins className="h-4 w-4" />}
+              onClick={() => setPaymentOpen(true)}
+            >
+              Record payment
+            </Button>
+          </CardBody>
+        </Card>
+      ) : null}
 
       {/* Statistics */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -137,6 +171,14 @@ export function DashboardPage() {
         />
         <RecentTransactions transactions={data.recentTransactions} currency={currency} />
       </Card>
+
+      <SaleForm open={saleOpen} onClose={() => setSaleOpen(false)} />
+      <PurchaseForm open={purchaseOpen} onClose={() => setPurchaseOpen(false)} />
+      <PaymentForm
+        open={paymentOpen}
+        onClose={() => setPaymentOpen(false)}
+        initialDirection="RECEIVE"
+      />
     </div>
   );
 }
@@ -146,7 +188,7 @@ function DashboardSkeleton() {
     <div className="space-y-4 sm:space-y-6">
       <Skeleton className="h-28 w-full rounded-xl" />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {Array.from({ length: 6 }).map((_, index) => (
+        {Array.from({ length: 7 }).map((_, index) => (
           <Skeleton key={index} className="h-24 w-full rounded-xl" />
         ))}
       </div>

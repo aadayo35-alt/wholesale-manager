@@ -166,6 +166,13 @@ export const listQuerySchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((value) => (value === undefined ? undefined : value === 'true')),
+  /** Only used by the product list, to narrow the products down to a category. */
+  categoryId: z.string().trim().max(60).optional(),
+  /** Only used by the inventory list, to show the low stock products only. */
+  lowStockOnly: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
 });
 
 /* -------------------------------------------------------------------------- */

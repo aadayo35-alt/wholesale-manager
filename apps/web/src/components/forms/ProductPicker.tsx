@@ -47,7 +47,7 @@ export function ProductPicker({
     queryFn: () =>
       apiGetData<Paginated<Product>>('/products', {
         page: 1,
-        pageSize: 50,
+        pageSize: 200,
         search: debouncedSearch || undefined,
       }),
     enabled: open,
@@ -57,6 +57,11 @@ export function ProductPicker({
     const items = query.data?.items ?? [];
     return inStockOnly ? items.filter((product) => product.stockQuantity > 0) : items;
   }, [query.data, inStockOnly]);
+
+  // When the catalogue is larger than the list that was loaded, the person
+  // has to type to narrow it down - otherwise a product would be missing
+  // without any hint about it.
+  const listIsTruncated = (query.data?.total ?? 0) > (query.data?.items.length ?? 0);
 
   const selected = products.find((product) => product.id === value);
   const label_ = selected ? `${selected.name} (${selected.sku})` : selectedLabel;
@@ -149,6 +154,12 @@ export function ProductPicker({
                 ))
               )}
             </ul>
+
+            {listIsTruncated ? (
+              <p className="border-t border-slate-100 px-3 py-2 text-xs text-slate-500">
+                {query.data?.total} products match. Type to narrow the list down.
+              </p>
+            ) : null}
           </div>
         </>
       ) : null}

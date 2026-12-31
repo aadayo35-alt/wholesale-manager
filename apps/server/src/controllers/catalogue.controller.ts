@@ -9,13 +9,20 @@ export async function listCategories(_req: Request, res: Response): Promise<void
 }
 
 export async function listProducts(req: Request, res: Response): Promise<void> {
-  const { page, pageSize, search, isActive } = req.query as unknown as {
+  const { page, pageSize, search, isActive, categoryId } = req.query as unknown as {
     page: number;
     pageSize: number;
     search?: string;
     isActive?: boolean;
+    categoryId?: string;
   };
-  const result = await catalogueService.listProducts({ page, pageSize, search, isActive });
+  const result = await catalogueService.listProducts({
+    page,
+    pageSize,
+    search,
+    isActive,
+    categoryId,
+  });
   res.json({ data: result });
 }
 

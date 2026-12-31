@@ -68,6 +68,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
         stockQuantity: true,
         reorderLevel: true,
         unit: true,
+        purchasePrice: true,
         salePrice: true,
         category: { select: { name: true } },
       },
@@ -90,13 +91,16 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
     }),
   ]);
 
-  // Stock value uses the product's own sale price as the valuation basis.
-  // The same product scan feeds both the valuation and the low-stock list, so
-  // the catalogue is only read once per dashboard request.
-  let totalStockValue = 0;
+  // The stock is valued twice from the same scan of the catalogue: once at
+  // the purchase price, which is the money the shop has tied up in the stock,
+  // and once at the sale price, which is the value if everything is sold.
+  // The catalogue is therefore only read once per dashboard request.
+  let stockValueAtCost = 0;
+  let stockValueAtSale = 0;
   let unitsInStock = 0;
   for (const product of products) {
-    totalStockValue += toNumber(product.salePrice) * product.stockQuantity;
+    stockValueAtCost += toNumber(product.purchasePrice) * product.stockQuantity;
+    stockValueAtSale += toNumber(product.salePrice) * product.stockQuantity;
     unitsInStock += product.stockQuantity;
   }
 
@@ -155,9 +159,16 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
     {
       key: 'totalStockValue',
       label: 'Total Stock Value',
-      value: totalStockValue,
+      value: stockValueAtCost,
       format: 'currency',
-      hint: `Valued at sale price across ${unitsInStock} units in stock`,
+      hint: `At purchase price across ${unitsInStock} units in stock`,
+    },
+    {
+      key: 'potentialProfit',
+      label: 'Expected Margin',
+      value: stockValueAtSale - stockValueAtCost,
+      format: 'currency',
+      hint: 'What the stock is worth when it is sold, minus what it cost',
     },
   ];
 

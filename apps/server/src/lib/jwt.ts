@@ -36,3 +36,41 @@ export function verifyToken(token: string): TokenPayload {
     throw AppError.unauthorized('Session expired or invalid');
   }
 }
+
+/**
+ * A short lived token that authorises a single file download.
+ *
+ * The download itself is started by a plain link, which cannot carry the
+ * `Authorization` header. Such a link is still sent with the session cookie,
+ * but a download that is relayed by an intermediate host (a preview tunnel,
+ * for example) loses the cookie. The download token proves that the request
+ * was started by a signed in user, and it expires after a few minutes.
+ */
+export interface DownloadTokenPayload {
+  sub: string;
+  purpose: 'download';
+}
+
+const DOWNLOAD_TOKEN_TTL_SECONDS = 5 * 60;
+
+export function issueDownloadToken(userId: string): string {
+  return jwt.sign(
+    { sub: userId, purpose: 'download' } satisfies DownloadTokenPayload,
+    env.JWT_SECRET,
+    { expiresIn: DOWNLOAD_TOKEN_TTL_SECONDS },
+  );
+}
+
+export function verifyDownloadToken(token: string): DownloadTokenPayload {
+  try {
+    const decoded = jwt.verify(token, env.JWT_SECRET);
+    if (typeof decoded === 'string') throw new Error('Unexpected token payload');
+    const payload = decoded as unknown as DownloadTokenPayload;
+    if (payload.purpose !== 'download' || !payload.sub) {
+      throw new Error('Not a download token');
+    }
+    return payload;
+  } catch {
+    throw AppError.unauthorized('This download link is no longer valid');
+  }
+}

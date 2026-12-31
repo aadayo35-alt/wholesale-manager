@@ -300,6 +300,8 @@ export const reportQuerySchema = z.object({
   to: z.coerce.date().optional(),
   partyId: z.string().cuid().optional(),
   format: z.enum(['json', 'xlsx', 'pdf']).optional().default('json'),
+  /** Short lived token that authorises a download started by a plain link. */
+  downloadToken: z.string().optional(),
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;

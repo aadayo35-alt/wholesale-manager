@@ -7,6 +7,7 @@
 import type { Request, Response } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
+import { issueDownloadToken } from '../lib/jwt.js';
 import * as reportsService from '../services/reports.service.js';
 import type { ReportType } from '@wholesale/types';
 
@@ -41,7 +42,14 @@ export async function getReport(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  res.json({ data: report });
+  // The preview carries a short lived download token, so the browser can
+  // start the file download with a plain link.
+  res.json({
+    data: {
+      ...report,
+      downloadToken: issueDownloadToken(req.auth?.userId ?? ''),
+    },
+  });
 }
 
 /** Builds a safe file name from the report title. */

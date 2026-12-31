@@ -12,7 +12,7 @@ import {
   reportQuerySchema,
 } from '@wholesale/validation';
 import { validate } from '../middleware/validate.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireAuth, requireAuthOrDownloadToken, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import * as paymentsController from '../controllers/payments.controller.js';
 import * as adjustmentsController from '../controllers/adjustments.controller.js';
@@ -104,7 +104,7 @@ export const reportsRouter = Router();
 
 reportsRouter.get(
   '/reports',
-  requireAuth,
+  requireAuthOrDownloadToken,
   validate({ query: reportQuerySchema }),
   asyncHandler(reportsController.getReport),
 );

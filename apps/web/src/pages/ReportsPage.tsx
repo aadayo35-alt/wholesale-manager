@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileDown, FileSpreadsheet } from 'lucide-react';
-import { apiDownload, apiGetData, saveBlob } from '@/lib/apiClient';
+import { apiGetData, startDownload } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -84,18 +84,20 @@ export function ReportsPage() {
     setDownloading(format);
     setDownloadError(null);
     try {
-      const blob = await apiDownload('/reports', {
+      // The preview carries a short lived token, so the file can be fetched
+      // by a plain link. A blob would not survive a preview frame.
+      const token = reportQuery.data?.downloadToken;
+      if (!token) {
+        throw new Error('The report is not ready yet');
+      }
+      startDownload('/reports', {
         type,
         format,
         from: from || undefined,
         to: to || undefined,
         partyId: needsParty ? partyId || undefined : undefined,
+        downloadToken: token,
       });
-      const name = (reportQuery.data?.title ?? 'report')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-      saveBlob(blob, `${name || 'report'}.${format}`);
     } catch {
       setDownloadError('The export could not be generated. Please try again.');
     } finally {

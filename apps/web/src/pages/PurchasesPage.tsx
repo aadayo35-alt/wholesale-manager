@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus, Printer, RotateCcw } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
-import { DataListPage, type Column } from '@/components/data/DataListPage';
+import { DataListPage, type Column } from '@/components/lists/DataListPage';
 import { Badge, paymentStatusTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { PurchaseForm } from '@/components/forms/PurchaseForm';

@@ -12,7 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Boxes, Coins, SlidersHorizontal, TrendingUp } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
-import { DataListPage, type Column } from '@/components/data/DataListPage';
+import { DataListPage, type Column } from '@/components/lists/DataListPage';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody } from '@/components/ui/Card';

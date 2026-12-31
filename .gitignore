@@ -21,8 +21,8 @@ logs/
 *.log
 
 # Local database files / dumps
-# Anchored to the repository root, so a source folder that happens to be
-# called "data" is still tracked.
+# Only the database folder in the project root is ignored, so a source
+# folder that happens to be called "data" is still tracked.
 /data/
 *.dump
 

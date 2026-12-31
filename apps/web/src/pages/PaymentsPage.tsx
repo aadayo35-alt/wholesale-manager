@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
-import { DataListPage, type Column } from '@/components/data/DataListPage';
+import { DataListPage, type Column } from '@/components/lists/DataListPage';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { PaymentForm } from '@/components/forms/PaymentForm';

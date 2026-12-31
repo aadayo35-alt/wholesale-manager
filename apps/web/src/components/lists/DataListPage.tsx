@@ -12,6 +12,7 @@ import { Search } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
 import { EmptyState, ErrorState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { messageOfError } from '@/lib/errorMessage';
 import { Pagination } from './Pagination';
 
 export interface Column<T> {
@@ -27,6 +28,8 @@ interface DataListPageProps<T> {
   rows: T[] | undefined;
   isLoading: boolean;
   isError: boolean;
+  /** The error itself, so the reason of the failure can be shown. */
+  error?: unknown;
   onRetry: () => void;
   emptyTitle: string;
   emptyDescription: string;
@@ -55,6 +58,7 @@ export function DataListPage<T>({
   rows,
   isLoading,
   isError,
+  error,
   onRetry,
   emptyTitle,
   emptyDescription,
@@ -131,7 +135,7 @@ export function DataListPage<T>({
             ))}
           </div>
         ) : isError ? (
-          <ErrorState onRetry={onRetry} />
+          <ErrorState message={messageOfError(error)} onRetry={onRetry} />
         ) : (rows?.length ?? 0) === 0 ? (
           <EmptyState title={emptyTitle} description={emptyDescription} />
         ) : (

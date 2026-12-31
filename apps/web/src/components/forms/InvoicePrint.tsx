@@ -13,6 +13,7 @@ import { ErrorState, EmptyState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { Sale } from '@wholesale/types';
+import { messageOfError } from '@/lib/errorMessage';
 
 interface InvoicePrintProps {
   saleId: string | null;
@@ -52,7 +53,7 @@ export function InvoicePrint({ saleId, onClose }: InvoicePrintProps) {
             <Skeleton className="h-64 w-full" />
           </div>
         ) : query.isError ? (
-          <ErrorState onRetry={() => void query.refetch()} />
+          <ErrorState message={messageOfError(query.error)} onRetry={() => void query.refetch()} />
         ) : !sale ? (
           <EmptyState title="Invoice not found" description="The invoice could not be loaded." />
         ) : (

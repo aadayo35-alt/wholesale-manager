@@ -12,7 +12,15 @@ export default defineConfig(({ mode, command }) => {
   // The dev server proxies /api and /socket.io to the local backend, so the
   // browser only ever talks to one origin. In production the API serves this
   // bundle itself, which keeps the same-origin behaviour.
-  const proxyTarget = env.VITE_API_PROXY_TARGET ?? 'http://localhost:3000';
+  //
+  // The target follows the port the API really listens on. Without this the
+  // default (3000) was used even when `.env` set a different `PORT`, and
+  // every list request failed with "the data could not be loaded" although
+  // the browser itself was online.
+  const proxyTarget =
+    env.VITE_API_PROXY_TARGET && env.VITE_API_PROXY_TARGET.length > 0
+      ? env.VITE_API_PROXY_TARGET
+      : `http://localhost:${env.PORT ?? '3000'}`;
 
   return {
     envDir,

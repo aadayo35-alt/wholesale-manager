@@ -101,6 +101,7 @@ export function CustomersPage() {
         rows={query.data}
         isLoading={query.isLoading}
         isError={query.isError}
+        error={query.error}
         onRetry={() => void query.refetch()}
         emptyTitle="No customers yet"
         emptyDescription="Customers you record will appear here with their outstanding balances."

@@ -140,6 +140,7 @@ export function ProductsPage() {
       rows={productsQuery.data?.items}
       isLoading={productsQuery.isLoading}
       isError={productsQuery.isError}
+      error={productsQuery.error}
       onRetry={() => void productsQuery.refetch()}
       emptyTitle="No products yet"
       emptyDescription="Add your first product to start tracking stock and sales."

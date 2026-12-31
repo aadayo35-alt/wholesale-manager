@@ -151,6 +151,7 @@ export function PurchasesPage() {
         rows={query.data?.items}
         isLoading={query.isLoading}
         isError={query.isError}
+        error={query.error}
         onRetry={() => void query.refetch()}
         emptyTitle="No purchases recorded"
         emptyDescription="Stock received from suppliers will be listed here."

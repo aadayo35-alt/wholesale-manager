@@ -17,6 +17,7 @@ import { EmptyState, ErrorState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatCurrency, formatDate } from '@/lib/format';
 import type { Customer, PartyLedger, Supplier } from '@wholesale/types';
+import { messageOfError } from '@/lib/errorMessage';
 
 type PartyType = 'CUSTOMER' | 'SUPPLIER';
 
@@ -157,7 +158,7 @@ export function LedgerPage() {
         </Card>
       ) : ledgerQuery.isError ? (
         <Card>
-          <ErrorState onRetry={() => void ledgerQuery.refetch()} />
+          <ErrorState message={messageOfError(ledgerQuery.error)} onRetry={() => void ledgerQuery.refetch()} />
         </Card>
       ) : !ledger || ledger.entries.length === 0 ? (
         <Card>

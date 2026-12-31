@@ -34,6 +34,7 @@ import { PurchaseForm } from '@/components/forms/PurchaseForm';
 import { PaymentForm } from '@/components/forms/PaymentForm';
 import { formatDateTime } from '@/lib/format';
 import type { DashboardSummary } from '@wholesale/types';
+import { messageOfError } from '@/lib/errorMessage';
 
 const STAT_ICONS: Record<string, { icon: typeof Package; tone: StatTone }> = {
   totalProducts: { icon: Package, tone: 'navy' },
@@ -70,7 +71,7 @@ export function DashboardPage() {
       <Card>
         <ErrorState
           title="The dashboard could not be loaded"
-          message="Make sure the Wholesale Manager server is running on the main computer and that this device is connected to the shop Wi-Fi."
+          message={messageOfError(query.error)}
           onRetry={() => void query.refetch()}
         />
       </Card>

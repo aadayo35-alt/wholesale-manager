@@ -108,6 +108,13 @@ export function ensurePrismaClientIsCurrent(): void {
     logger.warn('No generated Prisma Client found, generating it now');
   }
 
+  // The escape hatch is used by the tests, which check the behaviour of a
+  // stale client without running the generator.
+  if (process.env.WM_SKIP_PRISMA_REGENERATE === '1') {
+    logger.warn('Skipping the regeneration because WM_SKIP_PRISMA_REGENERATE=1 is set');
+    return;
+  }
+
   if (!regenerateClient()) {
     logger.error(
       'The Prisma Client could not be regenerated. Close every running dev server and run "bunx prisma generate" in apps/server.',

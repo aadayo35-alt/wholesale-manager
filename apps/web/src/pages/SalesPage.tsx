@@ -144,6 +144,7 @@ export function SalesPage() {
         rows={query.data?.items}
         isLoading={query.isLoading}
         isError={query.isError}
+        error={query.error}
         onRetry={() => void query.refetch()}
         emptyTitle="No sales recorded"
         emptyDescription="Invoices you record will be listed here with their payment status."

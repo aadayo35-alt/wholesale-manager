@@ -16,6 +16,7 @@ import { ErrorState, EmptyState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatCurrency } from '@/lib/format';
 import type { Customer, ReportDefinition, ReportType, Supplier } from '@wholesale/types';
+import { messageOfError } from '@/lib/errorMessage';
 
 const REPORT_OPTIONS: { value: ReportType; label: string; description: string }[] = [
   {
@@ -224,7 +225,7 @@ export function ReportsPage() {
           </Card>
         ) : reportQuery.isError ? (
           <Card>
-            <ErrorState onRetry={() => void reportQuery.refetch()} />
+            <ErrorState message={messageOfError(reportQuery.error)} onRetry={() => void reportQuery.refetch()} />
           </Card>
         ) : !report || report.rows.length === 0 ? (
           <Card>

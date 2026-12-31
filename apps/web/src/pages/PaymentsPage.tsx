@@ -91,6 +91,7 @@ export function PaymentsPage() {
         rows={query.data?.items}
         isLoading={query.isLoading}
         isError={query.isError}
+        error={query.error}
         onRetry={() => void query.refetch()}
         emptyTitle="No payments recorded"
         emptyDescription="Customer receipts and supplier payments appear here."

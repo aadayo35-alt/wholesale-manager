@@ -14,14 +14,17 @@ import { prisma, disconnectPrisma, assertPrismaClientIsCurrent } from './lib/pri
 import { initSocket } from './lib/socket.js';
 
 async function main(): Promise<void> {
-  // Fail fast with a clear message when the generated client is older than
-  // the schema. Without this check the first sale would die with
-  // "Cannot read properties of undefined (reading 'create')".
+  // A generated client that is older than the schema is reported here.
+  //
+  // The server keeps running on purpose: the shop has to be able to open the
+  // other screens and to read the data that the client still knows. Only the
+  // writes that touch a missing model fail, and those return one clear
+  // instruction instead of a cryptic JavaScript error. Stopping the whole
+  // server would turn one stale file into "no application at all".
   try {
     assertPrismaClientIsCurrent();
   } catch (error) {
     logger.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
   }
 
   // Fail fast with a clear message when the database is unreachable.

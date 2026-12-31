@@ -199,6 +199,7 @@ export function InventoryPage() {
         rows={query.data?.items}
         isLoading={query.isLoading}
         isError={query.isError}
+        error={query.error}
         onRetry={() => void query.refetch()}
         emptyTitle={
           lowStockOnly ? 'No product is low on stock' : 'No stock to show'

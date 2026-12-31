@@ -14,6 +14,7 @@ import { ErrorState, EmptyState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { Purchase } from '@wholesale/types';
+import { messageOfError } from '@/lib/errorMessage';
 
 interface PurchasePrintProps {
   purchaseId: string | null;
@@ -53,7 +54,7 @@ export function PurchasePrint({ purchaseId, onClose }: PurchasePrintProps) {
             <Skeleton className="h-64 w-full" />
           </div>
         ) : query.isError ? (
-          <ErrorState onRetry={() => void query.refetch()} />
+          <ErrorState message={messageOfError(query.error)} onRetry={() => void query.refetch()} />
         ) : !purchase ? (
           <EmptyState title="Purchase not found" description="The purchase could not be loaded." />
         ) : (

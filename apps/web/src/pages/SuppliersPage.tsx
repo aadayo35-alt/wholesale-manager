@@ -99,6 +99,7 @@ export function SuppliersPage() {
         rows={query.data}
         isLoading={query.isLoading}
         isError={query.isError}
+        error={query.error}
         onRetry={() => void query.refetch()}
         emptyTitle="No suppliers yet"
         emptyDescription="Suppliers you purchase from will appear here with their payables."

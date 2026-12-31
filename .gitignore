@@ -1,6 +1,8 @@
 node_modules/
 dist/
-build/
+# Anchored to the repository root, so the build scripts in installer/build
+# are still tracked.
+/build/
 .turbo/
 .next/
 coverage/
@@ -19,7 +21,9 @@ logs/
 *.log
 
 # Local database files / dumps
-data/
+# Anchored to the repository root, so a source folder that happens to be
+# called "data" is still tracked.
+/data/
 *.dump
 
 # Generated Prisma artifacts

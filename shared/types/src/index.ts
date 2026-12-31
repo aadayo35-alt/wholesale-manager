@@ -484,12 +484,4 @@ export interface ReportDefinition {
   rows: ReportRow[];
   totals: Record<string, number>;
   generatedAt: string;
-  /**
-   * A short lived token that authorises the download of this report.
-   *
-   * The file is fetched by a plain link, so it cannot carry the session
-   * header. The token proves that the request comes from a signed in user
-   * and expires after a few minutes.
-   */
-  downloadToken?: string;
 }

@@ -155,28 +155,6 @@ export async function apiDownload(path: string, query?: RequestOptions['query'])
   return response.blob();
 }
 
-/**
- * Starts a download that the browser performs itself.
- *
- * The file is fetched by a plain link instead of a blob, because a link can
- * be handed over to the browser itself. That keeps the download working
- * inside a preview frame and on a phone, where a blob URL created by the
- * page is not reachable.
- *
- * The link carries a short lived token, so the file can be fetched even when
- * the request is relayed by another host.
- */
-export function startDownload(path: string, query: RequestOptions['query']): void {
-  const url = `${buildApiUrl(path)}${buildQuery(query)}`;
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = '';
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
-
 /** Triggers a browser download for a generated blob. */
 export function saveBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
@@ -186,7 +164,5 @@ export function saveBlob(blob: Blob, fileName: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  // The link is removed straight away, so the object URL has to stay alive
-  // for a moment, otherwise the browser cannot read the file.
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  URL.revokeObjectURL(url);
 }

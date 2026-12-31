@@ -22,6 +22,17 @@ export default defineConfig(({ mode, command }) => {
       ? env.VITE_API_PROXY_TARGET
       : `http://localhost:${env.PORT ?? '3000'}`;
 
+  // A proxy that points at a different port than the API listens on makes
+  // every request fail, so the mismatch is reported right away.
+  const apiPort = env.PORT ?? '3000';
+  const proxyPort = /:(\d+)\/?$/.exec(proxyTarget)?.[1];
+  if (proxyPort && proxyPort !== apiPort) {
+    console.warn(
+      `[vite] The API proxy points at port ${proxyPort}, but the API listens on port ${apiPort}. ` +
+        'Set VITE_API_PROXY_TARGET to the port the API really uses.',
+    );
+  }
+
   return {
     envDir,
     define: {

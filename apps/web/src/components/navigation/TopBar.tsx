@@ -8,6 +8,7 @@ import { ChevronDown, LogOut, MapPin, Phone, User, Wifi, WifiOff } from 'lucide-
 import { useAuth } from '@/contexts/AuthContext';
 import { initialsOf } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { buildApiUrl } from '@/lib/apiConfig';
 import { Brand } from './Brand';
 
 interface TopBarProps {
@@ -15,11 +16,22 @@ interface TopBarProps {
   subtitle?: string;
 }
 
+/** How often the shop server is asked whether it is alive. */
+const SERVER_CHECK_INTERVAL_MS = 15000;
+
 export function TopBar({ title, subtitle }: TopBarProps) {
   const { user, shop, signOut } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
+  // The browser only knows whether the Wi-Fi is up. The shop server can be
+  // down even then, so its health is checked separately - otherwise the badge
+  // says "Connected" while every page fails to load.
+  const [serverUp, setServerUp] = useState<boolean | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // As long as the server has not answered yet the badge keeps the browser
+  // state, so it does not flicker between the two texts on every check.
+  const connected = online && serverUp !== false;
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -29,6 +41,26 @@ export function TopBar({ title, subtitle }: TopBarProps) {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const check = async (): Promise<void> => {
+      try {
+        const response = await fetch(buildApiUrl('/health'), { cache: 'no-store' });
+        if (!cancelled) setServerUp(response.ok);
+      } catch {
+        if (!cancelled) setServerUp(false);
+      }
+    };
+
+    void check();
+    const timer = window.setInterval(() => void check(), SERVER_CHECK_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
     };
   }, []);
 
@@ -57,12 +89,12 @@ export function TopBar({ title, subtitle }: TopBarProps) {
           <span
             className={cn(
               'hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium sm:inline-flex',
-              online ? 'bg-green-50 text-green-700' : 'bg-orange-50 text-orange-700',
+              connected ? 'bg-green-50 text-green-700' : 'bg-orange-50 text-orange-700',
             )}
-            title={online ? 'Connected to the shop server' : 'No connection to the shop server'}
+            title={connected ? 'Connected to the shop server' : 'No connection to the shop server'}
           >
-            {online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-            {online ? 'Connected' : 'Offline'}
+            {connected ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+            {connected ? 'Connected' : 'Offline'}
           </span>
 
           <div className="relative" ref={menuRef}>

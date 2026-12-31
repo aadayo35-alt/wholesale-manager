@@ -7,6 +7,13 @@ import { authRouter } from './auth.routes.js';
 import { shopRouter } from './shop.routes.js';
 import { dashboardRouter } from './dashboard.routes.js';
 import { catalogueRouter, partiesRouter, salesRouter, purchasesRouter } from './catalogue.routes.js';
+import {
+  adjustmentsRouter,
+  ledgerRouter,
+  paymentsRouter,
+  reportsRouter,
+  returnsRouter,
+} from './phase2.routes.js';
 
 export const apiRouter = Router();
 
@@ -18,3 +25,8 @@ apiRouter.use('/', catalogueRouter);
 apiRouter.use('/', partiesRouter);
 apiRouter.use('/', salesRouter);
 apiRouter.use('/', purchasesRouter);
+apiRouter.use('/', paymentsRouter);
+apiRouter.use('/', adjustmentsRouter);
+apiRouter.use('/', returnsRouter);
+apiRouter.use('/', ledgerRouter);
+apiRouter.use('/', reportsRouter);

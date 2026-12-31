@@ -6,9 +6,11 @@ import {
   supplierSchema,
   createSaleSchema,
   createPurchaseSchema,
+  updateCustomerSchema,
+  updateSupplierSchema,
 } from '@wholesale/validation';
 import { validate } from '../middleware/validate.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import * as catalogueController from '../controllers/catalogue.controller.js';
 import * as partiesController from '../controllers/parties.controller.js';
@@ -48,12 +50,36 @@ partiesRouter.post(
   validate({ body: customerSchema }),
   asyncHandler(partiesController.createCustomer),
 );
+partiesRouter.put(
+  '/customers/:id',
+  requireAuth,
+  validate({ body: updateCustomerSchema }),
+  asyncHandler(partiesController.updateCustomer),
+);
+partiesRouter.delete(
+  '/customers/:id',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  asyncHandler(partiesController.deleteCustomer),
+);
 partiesRouter.get('/suppliers', requireAuth, asyncHandler(partiesController.listSuppliers));
 partiesRouter.post(
   '/suppliers',
   requireAuth,
   validate({ body: supplierSchema }),
   asyncHandler(partiesController.createSupplier),
+);
+partiesRouter.put(
+  '/suppliers/:id',
+  requireAuth,
+  validate({ body: updateSupplierSchema }),
+  asyncHandler(partiesController.updateSupplier),
+);
+partiesRouter.delete(
+  '/suppliers/:id',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  asyncHandler(partiesController.deleteSupplier),
 );
 
 export const salesRouter = Router();

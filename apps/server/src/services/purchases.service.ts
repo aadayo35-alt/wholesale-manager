@@ -4,6 +4,8 @@
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
+import { balanceOf, paymentStatusOf } from './invoice-balance.js';
+import { nextPaymentNumber } from './payment-numbers.js';
 import type { PaymentStatus } from '@wholesale/constants';
 import type { Purchase, PurchaseItem } from '@wholesale/types';
 
@@ -12,12 +14,6 @@ export interface PurchaseInput {
   paidAmount: number;
   notes?: string | null;
   items: { productId: string; quantity: number; unitCost: number }[];
-}
-
-function toPaymentStatus(total: number, paid: number): PaymentStatus {
-  if (paid <= 0) return 'UNPAID';
-  if (paid + 0.001 >= total) return 'PAID';
-  return 'PARTIAL';
 }
 
 async function nextReferenceNumber(prefix: string): Promise<string> {
@@ -61,6 +57,7 @@ export async function listPurchases(options: { page: number; pageSize: number; s
         subtotal: Number(purchase.subtotal),
         total: Number(purchase.total),
         paidAmount: Number(purchase.paidAmount),
+        creditedAmount: Number(purchase.creditedAmount),
         balance: Number(purchase.balance),
         createdAt: purchase.createdAt.toISOString(),
       }),
@@ -101,6 +98,7 @@ export async function getPurchase(id: string): Promise<Purchase> {
     subtotal: Number(purchase.subtotal),
     total: Number(purchase.total),
     paidAmount: Number(purchase.paidAmount),
+    creditedAmount: Number(purchase.creditedAmount),
     balance: Number(purchase.balance),
     createdAt: purchase.createdAt.toISOString(),
     items,
@@ -138,6 +136,7 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
     });
 
     const paidAmount = Math.min(input.paidAmount, subtotal);
+    const amounts = { total: subtotal, creditedAmount: 0, paidAmount };
 
     const created = await tx.purchase.create({
       data: {
@@ -145,15 +144,33 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
         supplierId: input.supplierId ?? null,
         userId,
         status: 'COMPLETED',
-        paymentStatus: toPaymentStatus(subtotal, paidAmount),
+        paymentStatus: paymentStatusOf(amounts),
         subtotal,
         total: subtotal,
         paidAmount,
-        balance: subtotal - paidAmount,
+        balance: balanceOf(amounts),
         notes: input.notes ?? null,
         items: { create: lineItems },
       },
     });
+
+    // The amount paid at the counter is recorded as a payment, so the supplier
+    // ledger and the payments list always tell the same story.
+    if (paidAmount > 0) {
+      await tx.payment.create({
+        data: {
+          number: await nextPaymentNumber(),
+          direction: 'PAY',
+          amount: paidAmount,
+          method: 'CASH',
+          purchaseId: created.id,
+          supplierId: created.supplierId,
+          userId,
+          reference: referenceNumber,
+          notes: 'Amount paid with the purchase',
+        },
+      });
+    }
 
     for (const item of input.items) {
       const updated = await tx.product.update({

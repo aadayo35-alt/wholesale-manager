@@ -4,6 +4,8 @@
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
+import { balanceOf, paymentStatusOf } from './invoice-balance.js';
+import { nextPaymentNumber } from './payment-numbers.js';
 import type { PaymentStatus, SaleStatus } from '@wholesale/constants';
 import type { Sale, SaleItem } from '@wholesale/types';
 
@@ -13,12 +15,6 @@ export interface SaleInput {
   paidAmount: number;
   notes?: string | null;
   items: { productId: string; quantity: number; unitPrice: number; discount: number }[];
-}
-
-function toPaymentStatus(total: number, paid: number): PaymentStatus {
-  if (paid <= 0) return 'UNPAID';
-  if (paid + 0.001 >= total) return 'PAID';
-  return 'PARTIAL';
 }
 
 async function nextInvoiceNumber(prefix: string): Promise<string> {
@@ -69,6 +65,7 @@ export async function listSales(options: { page: number; pageSize: number; searc
         taxAmount: Number(sale.taxAmount),
         total: Number(sale.total),
         paidAmount: Number(sale.paidAmount),
+        creditedAmount: Number(sale.creditedAmount),
         balance: Number(sale.balance),
         createdAt: sale.createdAt.toISOString(),
       }),
@@ -114,6 +111,7 @@ export async function getSale(id: string): Promise<Sale> {
     taxAmount: Number(sale.taxAmount),
     total: Number(sale.total),
     paidAmount: Number(sale.paidAmount),
+    creditedAmount: Number(sale.creditedAmount),
     balance: Number(sale.balance),
     createdAt: sale.createdAt.toISOString(),
     items,
@@ -166,6 +164,7 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
 
     const total = Math.max(0, subtotal + taxAmount - input.discount);
     const paidAmount = Math.min(input.paidAmount, total);
+    const amounts = { total, creditedAmount: 0, paidAmount };
 
     const created = await tx.sale.create({
       data: {
@@ -173,17 +172,35 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
         customerId: input.customerId ?? null,
         userId,
         status: 'COMPLETED',
-        paymentStatus: toPaymentStatus(total, paidAmount),
+        paymentStatus: paymentStatusOf(amounts),
         subtotal,
         discount: input.discount,
         taxAmount,
         total,
         paidAmount,
-        balance: total - paidAmount,
+        balance: balanceOf(amounts),
         notes: input.notes ?? null,
         items: { create: lineItems },
       },
     });
+
+    // The amount received at the counter is recorded as a payment, so the
+    // customer ledger and the payments list always tell the same story.
+    if (paidAmount > 0) {
+      await tx.payment.create({
+        data: {
+          number: await nextPaymentNumber(),
+          direction: 'RECEIVE',
+          amount: paidAmount,
+          method: 'CASH',
+          saleId: created.id,
+          customerId: created.customerId,
+          userId,
+          reference: invoiceNumber,
+          notes: 'Amount received with the invoice',
+        },
+      });
+    }
 
     for (const item of input.items) {
       const updated = await tx.product.update({

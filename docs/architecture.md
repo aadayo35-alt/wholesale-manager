@@ -161,6 +161,47 @@ Tauri produces a small, fast Windows executable that reuses the same web
 bundle. The desktop app is a client of the same local API, so there is exactly
 one place where business logic runs.
 
+### One balance rule for every invoice
+
+A sale and a purchase both carry three independent amounts:
+
+- `total` - the value of the goods that were invoiced
+- `creditedAmount` - the value of the goods that were taken back (returns)
+- `paidAmount` - the money that was actually received or paid
+
+The outstanding amount is always derived from them by the same helper
+(`apps/server/src/services/invoice-balance.ts`):
+
+```
+balance = total - creditedAmount - paidAmount
+```
+
+This matters because a return and a payment both lower the balance. Storing a
+single mutable `balance` column and adjusting it ad hoc is what produced
+invoices that appeared to be owed more after a return than before it. The
+helper is also what derives the payment status, so the badge and the balance
+can never disagree.
+
+The amount handed over at the counter is stored as a `Payment` row linked to
+the invoice, not only as a number on the invoice. Without that, the customer
+ledger had no record of the money that actually arrived.
+
+### Returns are always tied to a document
+
+A sale return must reference the invoice it belongs to, and a purchase return
+must reference the purchase bill. The customer or supplier is derived from
+that document, and the returned quantity is checked against the quantity that
+was invoiced minus what was already returned against the same document. A
+return without a document is rejected with `400`, and a return of more goods
+than were invoiced is rejected with `409`.
+
+### The web app calls the API on its own origin
+
+`VITE_API_BASE_URL` is empty in the shipped configuration, so every request
+goes to the address the browser already loaded the page from. A phone on the
+shop Wi-Fi therefore reaches the API without any host configuration. A
+hardcoded `localhost` would have pointed every phone at itself.
+
 ## 5. Offline behaviour
 
 | Layer                | Behaviour when the server is unreachable                      |

@@ -3,18 +3,21 @@
  */
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Pencil, Plus } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { DataListPage, type Column } from '@/components/data/DataListPage';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { ProductForm } from '@/components/forms/ProductForm';
 import { formatCurrency, formatNumber } from '@/lib/format';
 import type { Paginated, Product } from '@wholesale/types';
 
 export function ProductsPage() {
   const { user } = useAuth();
   const [search, setSearch] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Product | null>(null);
 
   const productsQuery = useQuery({
     queryKey: ['products', search],
@@ -23,6 +26,16 @@ export function ProductsPage() {
   });
 
   const canEdit = user?.role === 'OWNER' || user?.role === 'MANAGER';
+
+  const openCreate = (): void => {
+    setEditing(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (product: Product): void => {
+    setEditing(product);
+    setFormOpen(true);
+  };
 
   const columns: Column<Product>[] = [
     {
@@ -74,11 +87,28 @@ export function ProductsPage() {
         </Badge>
       ),
     },
+    {
+      key: 'actions',
+      header: '',
+      render: (product) =>
+        canEdit ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<Pencil className="h-3.5 w-3.5" />}
+            onClick={() => openEdit(product)}
+          >
+            Edit
+          </Button>
+        ) : null,
+      className: 'text-right',
+    },
   ];
 
   return (
-    <DataListPage
-      columns={columns}
+    <>
+      <DataListPage
+        columns={columns}
       rows={productsQuery.data?.items}
       isLoading={productsQuery.isLoading}
       isError={productsQuery.isError}
@@ -91,7 +121,7 @@ export function ProductsPage() {
       rowKey={(product) => product.id}
       toolbar={
         canEdit ? (
-          <Button leftIcon={<Plus className="h-4 w-4" />} disabled title="Product creation form arrives in Phase 2">
+          <Button leftIcon={<Plus className="h-4 w-4" />} onClick={openCreate}>
             Add product
           </Button>
         ) : null
@@ -112,6 +142,9 @@ export function ProductsPage() {
           </div>
         </div>
       )}
-    />
+      />
+
+      <ProductForm open={formOpen} onClose={() => setFormOpen(false)} product={editing} />
+    </>
   );
 }

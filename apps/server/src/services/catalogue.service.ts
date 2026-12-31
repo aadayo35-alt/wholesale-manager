@@ -160,14 +160,22 @@ export async function updateProduct(
     taxRate: number;
     reorderLevel: number;
     isActive: boolean;
+    /** Accepted for API compatibility but never applied - see below. */
+    stockQuantity: number;
   }>,
 ): Promise<Product> {
   const current = await prisma.product.findUnique({ where: { id } });
   if (!current) throw AppError.notFound('Product not found');
 
+  // Stock is only changed through a sale, a purchase, a return or a stock
+  // adjustment, because each of those writes a stock movement. Overwriting the
+  // quantity here would leave the stock history incomplete, so the value that
+  // the form sends is deliberately dropped.
+  const { stockQuantity: _ignoredStock, ...data } = input;
+
   const product = await prisma.product.update({
     where: { id },
-    data: input,
+    data,
     include: { category: { select: { name: true } } },
   });
 

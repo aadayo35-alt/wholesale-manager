@@ -107,7 +107,30 @@ Defined in `apps/server/prisma/schema.prisma`. The initial migration lives in
 | `Supplier`       | Suppliers with a derived outstanding balance            |
 | `Sale` / `SaleItem` | Sales invoices and their lines                       |
 | `Purchase` / `PurchaseItem` | Purchase records and their lines                |
+| `Payment`          | Money received from customers and paid to suppliers    |
+| `StockAdjustment`  | Manual stock corrections (count, damage, opening)      |
+| `SaleReturn` / `SaleReturnItem` | Goods taken back by a customer, against an invoice |
+| `PurchaseReturn` / `PurchaseReturnItem` | Goods sent back to a supplier, against a purchase |
 | `StockMovement`  | Append-only ledger of every stock change                |
+
+### The three amounts on an invoice
+
+Both `Sale` and `Purchase` carry `total`, `creditedAmount` and `paidAmount`,
+plus a derived `balance`:
+
+```
+balance = total - creditedAmount - paidAmount
+```
+
+`creditedAmount` grows when goods are returned, `paidAmount` grows when money
+is received or paid. The balance is therefore never adjusted directly - it is
+always recalculated, so a return can only lower what is owed, never raise it.
+A negative balance means the counter is in credit with that party (for example
+goods returned after the invoice was already paid in full).
+
+The amount handed over at the counter is stored as a `Payment` row that points
+at the invoice, so the customer and supplier ledgers show every rupee that
+moved.
 
 ### Money columns
 
@@ -121,8 +144,9 @@ written back as exact decimals.
 
 `stockQuantity` is an `Int` - a shop does not trade in fractions of a packet.
 Every change writes a `StockMovement` row recording the type
-(`OPENING`, `SALE`, `PURCHASE`), the quantity delta and the resulting balance,
-so the current quantity can always be explained.
+(`OPENING`, `SALE`, `PURCHASE`, `ADJUSTMENT`, `SALE_RETURN`, `PURCHASE_RETURN`),
+the quantity delta and the resulting balance, so the current quantity can
+always be explained.
 
 ## 6. Migrations
 

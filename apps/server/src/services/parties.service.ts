@@ -152,3 +152,110 @@ export async function getCustomer(id: string): Promise<Customer> {
     createdAt: customer.createdAt.toISOString(),
   };
 }
+
+/** Updates the editable fields of a customer. */
+export async function updateCustomer(
+  id: string,
+  input: { name?: string; phone?: string | null; address?: string | null; isActive?: boolean },
+): Promise<Customer> {
+  const existing = await prisma.customer.findUnique({ where: { id } });
+  if (!existing) throw AppError.notFound('Customer not found');
+
+  const customer = await prisma.customer.update({
+    where: { id },
+    data: {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.phone !== undefined ? { phone: input.phone } : {}),
+      ...(input.address !== undefined ? { address: input.address } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    },
+  });
+
+  return { ...(await getCustomer(customer.id)), balance: await customerBalance(customer.id) };
+}
+
+/**
+ * Deactivates a customer that still has transactions so the history stays
+ * intact. A customer without any transaction is removed outright.
+ */
+export async function deactivateCustomer(id: string): Promise<void> {
+  const customer = await prisma.customer.findUnique({
+    where: { id },
+    include: { sales: { select: { id: true } }, payments: { select: { id: true } } },
+  });
+  if (!customer) throw AppError.notFound('Customer not found');
+
+  if (customer.sales.length === 0 && customer.payments.length === 0) {
+    await prisma.customer.delete({ where: { id } });
+    return;
+  }
+
+  await prisma.customer.update({ where: { id }, data: { isActive: false } });
+}
+
+async function customerBalance(id: string): Promise<number> {
+  const customer = await prisma.customer.findUnique({
+    where: { id },
+    include: { sales: { select: { balance: true } } },
+  });
+  if (!customer) return 0;
+  const outstanding = customer.sales.reduce((sum, sale) => sum + Number(sale.balance), 0);
+  return Number(customer.openingBalance) + outstanding;
+}
+
+/** Updates the editable fields of a supplier. */
+export async function updateSupplier(
+  id: string,
+  input: { name?: string; phone?: string | null; address?: string | null; isActive?: boolean },
+): Promise<Supplier> {
+  const existing = await prisma.supplier.findUnique({ where: { id } });
+  if (!existing) throw AppError.notFound('Supplier not found');
+
+  const supplier = await prisma.supplier.update({
+    where: { id },
+    data: {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.phone !== undefined ? { phone: input.phone } : {}),
+      ...(input.address !== undefined ? { address: input.address } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+    },
+  });
+
+  return {
+    id: supplier.id,
+    code: supplier.code,
+    name: supplier.name,
+    phone: supplier.phone,
+    address: supplier.address,
+    openingBalance: Number(supplier.openingBalance),
+    balance: await supplierBalance(supplier.id),
+    isActive: supplier.isActive,
+    createdAt: supplier.createdAt.toISOString(),
+  };
+}
+
+/** Deactivates a supplier that still has transactions, removes an unused one. */
+export async function deactivateSupplier(id: string): Promise<void> {
+  const supplier = await prisma.supplier.findUnique({
+    where: { id },
+    include: { purchases: { select: { id: true } }, payments: { select: { id: true } } },
+  });
+  if (!supplier) throw AppError.notFound('Supplier not found');
+
+  if (supplier.purchases.length === 0 && supplier.payments.length === 0) {
+    await prisma.supplier.delete({ where: { id } });
+    return;
+  }
+
+  await prisma.supplier.update({ where: { id }, data: { isActive: false } });
+}
+
+async function supplierBalance(id: string): Promise<number> {
+  const supplier = await prisma.supplier.findUnique({
+    where: { id },
+    include: { purchases: { select: { balance: true } } },
+  });
+  if (!supplier) return 0;
+  const outstanding = supplier.purchases.reduce((sum, purchase) => sum + Number(purchase.balance), 0);
+  return Number(supplier.openingBalance) + outstanding;
+}

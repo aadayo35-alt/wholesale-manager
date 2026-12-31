@@ -18,6 +18,8 @@ const TITLES: Record<string, string> = {
   '/inventory': 'Inventory',
   '/customers': 'Customers',
   '/suppliers': 'Suppliers',
+  '/payments': 'Payments',
+  '/ledger': 'Ledger',
   '/reports': 'Reports',
   '/settings': 'Settings',
 };

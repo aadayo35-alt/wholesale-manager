@@ -6,7 +6,17 @@
  * the shape of the data.
  */
 
-import type { BusinessCategory, PaymentStatus, Role, SaleStatus, Unit } from '@wholesale/constants';
+import type {
+  BusinessCategory,
+  PaymentDirection,
+  PaymentMethod,
+  PaymentStatus,
+  Role,
+  SaleStatus,
+  StockAdjustmentReason,
+  StockAdjustmentType,
+  Unit,
+} from '@wholesale/constants';
 
 export interface ApiErrorPayload {
   error: {
@@ -203,6 +213,7 @@ export interface Sale {
   taxAmount: number;
   total: number;
   paidAmount: number;
+  creditedAmount: number;
   balance: number;
   createdAt: string;
   items?: SaleItem[];
@@ -227,9 +238,142 @@ export interface Purchase {
   subtotal: number;
   total: number;
   paidAmount: number;
+  creditedAmount: number;
   balance: number;
   createdAt: string;
   items?: PurchaseItem[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Payments                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface Payment {
+  id: string;
+  number: string;
+  direction: PaymentDirection;
+  amount: number;
+  method: PaymentMethod;
+  reference: string | null;
+  notes: string | null;
+  saleId: string | null;
+  invoiceNumber: string | null;
+  purchaseId: string | null;
+  purchaseReference: string | null;
+  customerId: string | null;
+  customerName: string | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  paidAt: string;
+  createdAt: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stock adjustments                                                          */
+/* -------------------------------------------------------------------------- */
+
+export interface StockAdjustment {
+  id: string;
+  number: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  type: StockAdjustmentType;
+  quantity: number;
+  balanceAfter: number;
+  reason: StockAdjustmentReason;
+  notes: string | null;
+  createdAt: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Returns                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface SaleReturnItem {
+  id: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  taxRate: number;
+  total: number;
+}
+
+export interface SaleReturn {
+  id: string;
+  number: string;
+  saleId: string | null;
+  invoiceNumber: string | null;
+  customerId: string | null;
+  customerName: string | null;
+  subtotal: number;
+  taxAmount: number;
+  total: number;
+  notes: string | null;
+  createdAt: string;
+  items: SaleReturnItem[];
+}
+
+export interface PurchaseReturnItem {
+  id: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  quantity: number;
+  unitCost: number;
+  total: number;
+}
+
+export interface PurchaseReturn {
+  id: string;
+  number: string;
+  purchaseId: string | null;
+  referenceNumber: string | null;
+  supplierId: string | null;
+  supplierName: string | null;
+  subtotal: number;
+  total: number;
+  notes: string | null;
+  createdAt: string;
+  items: PurchaseReturnItem[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Ledger                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type LedgerEntryType =
+  | 'SALE'
+  | 'PURCHASE'
+  | 'PAYMENT'
+  | 'SALE_RETURN'
+  | 'PURCHASE_RETURN'
+  | 'OPENING';
+
+export interface LedgerEntry {
+  id: string;
+  date: string;
+  type: LedgerEntryType;
+  reference: string;
+  description: string;
+  debit: number;
+  credit: number;
+  balance: number;
+}
+
+export interface PartyLedger {
+  partyType: 'CUSTOMER' | 'SUPPLIER';
+  partyId: string;
+  partyName: string;
+  partyCode: string;
+  phone: string | null;
+  openingBalance: number;
+  totalDebit: number;
+  totalCredit: number;
+  closingBalance: number;
+  entries: LedgerEntry[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -277,4 +421,29 @@ export interface DashboardSummary {
 
 export interface DashboardSummaryResponse {
   data: DashboardSummary;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Reports                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export type ReportType = 'SALES' | 'PURCHASES' | 'INVENTORY' | 'CUSTOMER_LEDGER' | 'SUPPLIER_LEDGER';
+
+export interface ReportFilter {
+  from?: string;
+  to?: string;
+  partyId?: string;
+}
+
+export interface ReportRow {
+  [column: string]: string | number | null;
+}
+
+export interface ReportDefinition {
+  type: ReportType;
+  title: string;
+  columns: string[];
+  rows: ReportRow[];
+  totals: Record<string, number>;
+  generatedAt: string;
 }

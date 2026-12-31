@@ -117,3 +117,52 @@ export async function apiGetData<T>(path: string, query?: RequestOptions['query'
   const response = await apiRequest<{ data: T }>(path, { query });
   return response.data;
 }
+
+/** Sends a body and returns the `data` property of the response. */
+export async function apiSendData<T>(
+  path: string,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body?: unknown,
+): Promise<T> {
+  const response = await apiRequest<{ data: T }>(path, { method, body });
+  return response.data;
+}
+
+/**
+ * Downloads a file from the API (used for the Excel and PDF exports).
+ *
+ * The response is a binary stream, so it cannot go through `apiRequest`.
+ */
+export async function apiDownload(path: string, query?: RequestOptions['query']): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const token = getStoredToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(`${buildApiUrl(path)}${buildQuery(query)}`, {
+    headers,
+    credentials: 'include',
+  });
+
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      'DOWNLOAD_FAILED',
+      'The export could not be generated',
+      null,
+    );
+  }
+
+  return response.blob();
+}
+
+/** Triggers a browser download for a generated blob. */
+export function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}

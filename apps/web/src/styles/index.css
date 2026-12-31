@@ -86,6 +86,30 @@
     @apply absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r
       from-transparent via-white/60 to-transparent;
   }
+
+  /* Printable documents: hide the app chrome and keep only the document. */
+  @media print {
+    @page {
+      size: A4;
+      margin: 12mm;
+    }
+
+    body {
+      @apply bg-white;
+    }
+
+    .app-shell > *:not(.print-area) {
+      display: none !important;
+    }
+
+    .print-area {
+      display: block !important;
+    }
+
+    .print-area * {
+      box-shadow: none !important;
+    }
+  }
 }
 
 @layer utilities {

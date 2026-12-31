@@ -12,6 +12,8 @@ import { PurchasesPage } from '@/pages/PurchasesPage';
 import { InventoryPage } from '@/pages/InventoryPage';
 import { CustomersPage } from '@/pages/CustomersPage';
 import { SuppliersPage } from '@/pages/SuppliersPage';
+import { PaymentsPage } from '@/pages/PaymentsPage';
+import { LedgerPage } from '@/pages/LedgerPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 
@@ -34,6 +36,8 @@ export function AppRoutes() {
         <Route path="inventory" element={<InventoryPage />} />
         <Route path="customers" element={<CustomersPage />} />
         <Route path="suppliers" element={<SuppliersPage />} />
+        <Route path="payments" element={<PaymentsPage />} />
+        <Route path="ledger" element={<LedgerPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>

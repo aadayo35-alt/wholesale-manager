@@ -80,10 +80,12 @@ export function createApp(): Application {
 
   app.use('/api/v1', apiRouter);
 
-  // In production the API also serves the built web application, so a phone
-  // only needs a single URL. The Vite dev server handles this in development.
+  // The API also serves the built web application, so a phone only needs a
+  // single URL. In development the Vite dev server is used for hot reloading,
+  // but serving the built bundle here as well keeps the preview and the
+  // production installation identical (same origin, no hardcoded hosts).
   const webDist = path.resolve(env.repoRoot, 'apps', 'web', 'dist');
-  if (env.isProduction && existsSync(webDist)) {
+  if (existsSync(webDist)) {
     app.use(
       express.static(webDist, {
         index: false,

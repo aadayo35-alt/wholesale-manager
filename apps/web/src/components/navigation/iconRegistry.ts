@@ -6,6 +6,8 @@
  */
 import {
   BarChart3,
+  Banknote,
+  BookOpen,
   Boxes,
   Factory,
   LayoutDashboard,
@@ -27,6 +29,8 @@ const ICONS: Record<string, LucideIcon> = {
   Factory,
   BarChart3,
   Settings,
+  Banknote,
+  BookOpen,
 };
 
 export function getNavigationIcon(name: string): LucideIcon {

@@ -37,18 +37,29 @@ export function useRealtimeUpdates(): void {
       void queryClient.invalidateQueries({ queryKey: ['products'] });
       void queryClient.invalidateQueries({ queryKey: ['sales'] });
       void queryClient.invalidateQueries({ queryKey: ['purchases'] });
+      void queryClient.invalidateQueries({ queryKey: ['payments'] });
+      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
+      void queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      void queryClient.invalidateQueries({ queryKey: ['ledger'] });
     };
 
     instance.on(SOCKET_EVENTS.DASHBOARD_UPDATED, invalidate);
     instance.on(SOCKET_EVENTS.STOCK_UPDATED, invalidate);
     instance.on(SOCKET_EVENTS.SALE_CREATED, invalidate);
     instance.on(SOCKET_EVENTS.PURCHASE_CREATED, invalidate);
+    instance.on(SOCKET_EVENTS.PAYMENT_CREATED, invalidate);
+    instance.on(SOCKET_EVENTS.ADJUSTMENT_CREATED, invalidate);
+    instance.on(SOCKET_EVENTS.RETURN_CREATED, invalidate);
 
     return () => {
       instance.off(SOCKET_EVENTS.DASHBOARD_UPDATED, invalidate);
       instance.off(SOCKET_EVENTS.STOCK_UPDATED, invalidate);
       instance.off(SOCKET_EVENTS.SALE_CREATED, invalidate);
       instance.off(SOCKET_EVENTS.PURCHASE_CREATED, invalidate);
+      instance.off(SOCKET_EVENTS.PAYMENT_CREATED, invalidate);
+      instance.off(SOCKET_EVENTS.ADJUSTMENT_CREATED, invalidate);
+      instance.off(SOCKET_EVENTS.RETURN_CREATED, invalidate);
     };
   }, [queryClient]);
 }

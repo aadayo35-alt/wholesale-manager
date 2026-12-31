@@ -1,11 +1,15 @@
 /**
  * Inventory page - stock levels per product.
  */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { SlidersHorizontal } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { DataListPage, type Column } from '@/components/data/DataListPage';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { StockAdjustmentForm } from '@/components/forms/StockAdjustmentForm';
 import { formatCurrency, formatNumber } from '@/lib/format';
 import type { Paginated, Product } from '@wholesale/types';
 
@@ -17,12 +21,16 @@ function stockState(product: Product): { tone: 'success' | 'warning' | 'danger';
 }
 
 export function InventoryPage() {
-  const { shop } = useAuth();
+  const { shop, user } = useAuth();
+  const [adjustOpen, setAdjustOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ['inventory', 'products'],
     queryFn: () => apiGetData<Paginated<Product>>('/products', { page: 1, pageSize: 100 }),
   });
+
+  const canAdjust =
+    user?.role === 'OWNER' || user?.role === 'MANAGER' || user?.role === 'STOCK_MANAGER';
 
   const columns: Column<Product>[] = [
     {
@@ -74,30 +82,44 @@ export function InventoryPage() {
   ];
 
   return (
-    <DataListPage
-      columns={columns}
-      rows={query.data?.items}
-      isLoading={query.isLoading}
-      isError={query.isError}
-      onRetry={() => void query.refetch()}
-      emptyTitle="No stock to show"
-      emptyDescription="Stock levels appear here once products are added to the catalogue."
-      rowKey={(product) => product.id}
-      mobileCard={(product) => {
-        const state = stockState(product);
-        return (
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-navy-900">{product.name}</p>
-              <p className="truncate text-xs text-slate-500">
-                {formatNumber(product.stockQuantity)} {product.unit.toLowerCase()} ·{' '}
-                {formatCurrency(product.stockQuantity * product.salePrice, shop?.currency)}
-              </p>
+    <>
+      <DataListPage
+        columns={columns}
+        rows={query.data?.items}
+        isLoading={query.isLoading}
+        isError={query.isError}
+        onRetry={() => void query.refetch()}
+        emptyTitle="No stock to show"
+        emptyDescription="Stock levels appear here once products are added to the catalogue."
+        rowKey={(product) => product.id}
+        toolbar={
+          canAdjust ? (
+            <Button
+              leftIcon={<SlidersHorizontal className="h-4 w-4" />}
+              onClick={() => setAdjustOpen(true)}
+            >
+              Adjust stock
+            </Button>
+          ) : null
+        }
+        mobileCard={(product) => {
+          const state = stockState(product);
+          return (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-navy-900">{product.name}</p>
+                <p className="truncate text-xs text-slate-500">
+                  {formatNumber(product.stockQuantity)} {product.unit.toLowerCase()} ·{' '}
+                  {formatCurrency(product.stockQuantity * product.salePrice, shop?.currency)}
+                </p>
+              </div>
+              <Badge tone={state.tone}>{state.label}</Badge>
             </div>
-            <Badge tone={state.tone}>{state.label}</Badge>
-          </div>
-        );
-      }}
-    />
+          );
+        }}
+      />
+
+      <StockAdjustmentForm open={adjustOpen} onClose={() => setAdjustOpen(false)} />
+    </>
   );
 }

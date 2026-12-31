@@ -40,6 +40,41 @@ export type PaymentStatus = (typeof PAYMENT_STATUS)[number];
 export const SALE_STATUS = ['COMPLETED', 'CANCELLED', 'HOLD'] as const;
 export type SaleStatus = (typeof SALE_STATUS)[number];
 
+/** Direction of a payment: money coming in from a customer or paid out. */
+export const PAYMENT_DIRECTIONS = ['RECEIVE', 'PAY'] as const;
+export type PaymentDirection = (typeof PAYMENT_DIRECTIONS)[number];
+
+/** How a payment was settled. */
+export const PAYMENT_METHODS = ['CASH', 'BANK_TRANSFER', 'CHEQUE', 'EASYPAISA', 'JAZZCASH', 'CARD'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/** Type of a manual stock correction. */
+export const STOCK_ADJUSTMENT_TYPES = ['ADD', 'SUBTRACT', 'SET'] as const;
+export type StockAdjustmentType = (typeof STOCK_ADJUSTMENT_TYPES)[number];
+
+/** Reasons recorded on a stock adjustment. */
+export const STOCK_ADJUSTMENT_REASONS = [
+  'DAMAGE',
+  'EXPIRY',
+  'RECOUNT',
+  'THEFT',
+  'OPENING_STOCK',
+  'SAMPLE',
+  'OTHER',
+] as const;
+export type StockAdjustmentReason = (typeof STOCK_ADJUSTMENT_REASONS)[number];
+
+/** Type of stock movement recorded in the ledger. */
+export const STOCK_MOVEMENT_TYPES = [
+  'SALE',
+  'PURCHASE',
+  'ADJUSTMENT',
+  'SALE_RETURN',
+  'PURCHASE_RETURN',
+  'OPENING',
+] as const;
+export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
+
 /** Default currency for the installation. */
 export const DEFAULT_CURRENCY = 'PKR';
 
@@ -58,6 +93,9 @@ export const SOCKET_EVENTS = {
   STOCK_UPDATED: 'stock:updated',
   SALE_CREATED: 'sale:created',
   PURCHASE_CREATED: 'purchase:created',
+  PAYMENT_CREATED: 'payment:created',
+  ADJUSTMENT_CREATED: 'adjustment:created',
+  RETURN_CREATED: 'return:created',
 } as const;
 
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
@@ -80,6 +118,8 @@ export const NAVIGATION: NavigationItem[] = [
   { key: 'inventory', label: 'Inventory', path: '/inventory', icon: 'Boxes', group: 'main' },
   { key: 'customers', label: 'Customers', path: '/customers', icon: 'Users', group: 'management' },
   { key: 'suppliers', label: 'Suppliers', path: '/suppliers', icon: 'Factory', group: 'management' },
+  { key: 'payments', label: 'Payments', path: '/payments', icon: 'Banknote', group: 'management' },
+  { key: 'ledger', label: 'Ledger', path: '/ledger', icon: 'BookOpen', group: 'management' },
   { key: 'reports', label: 'Reports', path: '/reports', icon: 'BarChart3', group: 'management' },
   { key: 'settings', label: 'Settings', path: '/settings', icon: 'Settings', group: 'system' },
 ];

@@ -24,7 +24,20 @@ no cloud services, no external APIs.
   (paid / partial / unpaid). Stock is decremented transactionally.
 - **Purchases** - stock received from suppliers with outstanding payables.
 - **Inventory** - stock on hand, reorder status and stock valuation.
-- **Customers / Suppliers** - ledgers with derived outstanding balances.
+- **Customers / Suppliers** - ledgers with derived outstanding balances, and
+  full statement-of-account pages with a running balance.
+- **Payments** - money received from customers and paid to suppliers, either
+  against an invoice or on account. The amount received at the counter is
+  stored as a payment, so every rupee is traceable.
+- **Returns** - goods taken back by a customer or sent back to a supplier.
+  A return is always linked to an invoice or purchase bill, and it lowers the
+  outstanding amount instead of raising it.
+- **Stock adjustments** - recount, damage, theft and opening stock corrections,
+  each written to the stock movement history.
+- **Invoices** - printable invoice layout for the counter, with the shop
+  profile, the balance due and the payment status.
+- **Reports** - sales, purchases and inventory reports, printable and
+  exportable to Excel and PDF.
 - **Settings** - shop profile (name, contacts, address, categories, currency,
   invoice prefix) editable by the owner.
 - **Accounts** - role-based access: `OWNER`, `MANAGER`, `CASHIER`,
@@ -87,8 +100,8 @@ bun run dev
 ```
 
 - Web app: <http://localhost:5173>
-- API: <http://localhost:3000/api/v1>
-- Health check: <http://localhost:3000/api/v1/health>
+- API: <http://localhost:4000/api/v1> (the port comes from `PORT` in `.env`)
+- Health check: <http://localhost:4000/api/v1/health>
 
 Default seeded account:
 
@@ -157,5 +170,38 @@ sales, purchases and dashboard aggregation) against a live database.
 authentication, dashboard, responsive layouts, PWA, Tauri foundation, installer
 scripts and documentation.
 
-**Phase 2 - next:** product and party creation forms, stock adjustments,
-invoice printing, customer/supplier ledgers, payments and returns.
+**Phase 2 - complete:** product and party creation forms, stock adjustments,
+invoice printing, customer/supplier ledgers, payments and returns, PDF and
+Excel exports.
+
+### Phase 2 API endpoints
+
+All endpoints are prefixed with `/api/v1` and require a bearer token except
+`/health` and `/config`.
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET / POST | `/products`, `/categories` | Catalogue |
+| PUT / DELETE | `/products/:id`, `/customers/:id`, `/suppliers/:id` | Edit and remove records |
+| GET / POST | `/sales`, `/purchases` | Invoices and stock receipts |
+| GET / POST | `/payments` | Money received and paid |
+| GET / DELETE | `/payments/:id` | Inspect or reverse a payment |
+| GET / POST | `/adjustments` | Stock counts, damage and corrections |
+| GET / POST | `/sale-returns`, `/purchase-returns` | Returns against an invoice or purchase |
+| GET | `/ledger/customer`, `/ledger/supplier` | Statement of account with running balance |
+| GET | `/reports?type=...&format=json\|xlsx\|pdf` | Sales, purchases and inventory reports |
+| GET | `/dashboard/summary` | Live dashboard figures |
+
+### LAN / phone configuration
+
+The web app calls the API on the same origin, so a phone on the shop Wi-Fi
+reaches the API through the address the phone already loaded the page from.
+`VITE_API_BASE_URL` is therefore left empty in `.env`:
+
+```env
+VITE_API_BASE_URL=
+VITE_API_PROXY_TARGET=http://localhost:4000
+```
+
+`VITE_API_PROXY_TARGET` is only used by the Vite development server to proxy
+`/api` and `/socket.io`. It is never used in a production build.

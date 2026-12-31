@@ -55,6 +55,10 @@ model User {
   sales      Sale[]
   purchases  Purchase[]
   movements  StockMovement[]
+  payments   Payment[]
+  adjustments StockAdjustment[]
+  saleReturns SaleReturn[]
+  purchaseReturns PurchaseReturn[]
 
   @@index([role])
 }
@@ -112,6 +116,9 @@ model Product {
   saleItems SaleItem[]
   purchaseItems PurchaseItem[]
   movements StockMovement[]
+  adjustments StockAdjustment[]
+  saleReturnItems SaleReturnItem[]
+  purchaseReturnItems PurchaseReturnItem[]
 
   @@index([categoryId])
   @@index([name])
@@ -129,6 +136,8 @@ model Customer {
   updatedAt      DateTime @updatedAt
 
   sales Sale[]
+  payments Payment[]
+  saleReturns SaleReturn[]
 
   @@index([name])
 }
@@ -145,6 +154,8 @@ model Supplier {
   updatedAt      DateTime @updatedAt
 
   purchases Purchase[]
+  payments Payment[]
+  purchaseReturns PurchaseReturn[]
 
   @@index([name])
 }
@@ -161,6 +172,9 @@ model Sale {
   taxAmount     Decimal  @default(0) @db.Decimal(14, 2)
   total         Decimal  @default(0) @db.Decimal(14, 2)
   paidAmount    Decimal  @default(0) @db.Decimal(14, 2)
+  /// Amount credited back through sale returns. Reduces the amount the
+  /// customer still owes on this invoice.
+  creditedAmount Decimal @default(0) @db.Decimal(14, 2)
   balance       Decimal  @default(0) @db.Decimal(14, 2)
   notes         String?
   createdAt     DateTime @default(now())
@@ -169,6 +183,8 @@ model Sale {
   customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   user     User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   items    SaleItem[]
+  payments Payment[]
+  returns  SaleReturn[]
 
   @@index([createdAt])
   @@index([paymentStatus])
@@ -200,8 +216,11 @@ model Purchase {
   paymentStatus   String   @default("UNPAID")
   subtotal        Decimal  @default(0) @db.Decimal(14, 2)
   total           Decimal  @default(0) @db.Decimal(14, 2)
-  paidAmount      Decimal  @default(0) @db.Decimal(14, 2)
-  balance         Decimal  @default(0) @db.Decimal(14, 2)
+  paidAmount        Decimal  @default(0) @db.Decimal(14, 2)
+  /// Amount credited back through purchase returns. Reduces the amount still
+  /// owed to this supplier.
+  creditedAmount   Decimal  @default(0) @db.Decimal(14, 2)
+  balance           Decimal  @default(0) @db.Decimal(14, 2)
   notes           String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -209,6 +228,8 @@ model Purchase {
   supplier Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
   items    PurchaseItem[]
+  payments Payment[]
+  returns  PurchaseReturn[]
 
   @@index([createdAt])
   @@index([paymentStatus])
@@ -226,6 +247,149 @@ model PurchaseItem {
   product  Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@index([purchaseId])
+  @@index([productId])
+}
+
+/// A payment received from a customer or made to a supplier.
+///
+/// Payments are stored separately from the invoice so that a single invoice can
+/// be settled over several instalments (very common in wholesale trade).
+model Payment {
+  id          String   @id @default(cuid())
+  number      String   @unique
+  /// RECEIVE = money coming in from a customer, PAY = money going out to a supplier.
+  direction   String
+  /// The invoice this payment settles. Optional: an advance payment may exist
+  /// before the matching invoice is created.
+  saleId      String?
+  purchaseId  String?
+  customerId  String?
+  supplierId  String?
+  userId      String?
+  amount      Decimal  @db.Decimal(14, 2)
+  method      String   @default("CASH")
+  reference   String?
+  notes       String?
+  paidAt      DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sale     Sale?     @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  purchase Purchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([direction])
+  @@index([customerId])
+  @@index([supplierId])
+  @@index([saleId])
+  @@index([purchaseId])
+  @@index([paidAt])
+}
+
+/// A manual correction to the stock of a product (damage, expiry, recount).
+///
+/// Adjustments never touch invoices; they only move the stock quantity and
+/// leave an entry in the stock movement ledger.
+model StockAdjustment {
+  id          String   @id @default(cuid())
+  number      String   @unique
+  productId   String
+  userId      String?
+  /// ADD = increase stock, SUBTRACT = decrease stock, SET = recount to a value.
+  type        String
+  /// Signed delta for ADD/SUBTRACT, or the counted quantity for SET.
+  quantity    Int
+  balanceAfter Int
+  reason      String
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([productId])
+  @@index([createdAt])
+}
+
+/// Goods returned by a customer against a sale.
+///
+/// A sale return puts stock back into the inventory and reduces the amount the
+/// customer owes. It is stored separately from the original invoice so the
+/// invoice history stays intact.
+model SaleReturn {
+  id            String   @id @default(cuid())
+  number        String   @unique
+  saleId        String?
+  customerId    String?
+  userId        String?
+  status        String   @default("COMPLETED")
+  subtotal      Decimal  @default(0) @db.Decimal(14, 2)
+  taxAmount     Decimal  @default(0) @db.Decimal(14, 2)
+  total         Decimal  @default(0) @db.Decimal(14, 2)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sale     Sale?          @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  customer Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items    SaleReturnItem[]
+
+  @@index([createdAt])
+}
+
+model SaleReturnItem {
+  id        String  @id @default(cuid())
+  returnId  String
+  productId String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(14, 2)
+  taxRate   Decimal @default(0) @db.Decimal(5, 2)
+  total     Decimal @db.Decimal(14, 2)
+
+  return  SaleReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  product Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([returnId])
+  @@index([productId])
+}
+
+/// Goods returned to a supplier against a purchase.
+model PurchaseReturn {
+  id            String   @id @default(cuid())
+  number        String   @unique
+  purchaseId    String?
+  supplierId    String?
+  userId        String?
+  status        String   @default("COMPLETED")
+  subtotal      Decimal  @default(0) @db.Decimal(14, 2)
+  total         Decimal  @default(0) @db.Decimal(14, 2)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  purchase Purchase?        @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  supplier Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  user     User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items    PurchaseReturnItem[]
+
+  @@index([createdAt])
+}
+
+model PurchaseReturnItem {
+  id        String  @id @default(cuid())
+  returnId  String
+  productId String
+  quantity  Int
+  unitCost  Decimal @db.Decimal(14, 2)
+  total     Decimal @db.Decimal(14, 2)
+
+  return  PurchaseReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  product Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([returnId])
   @@index([productId])
 }
 

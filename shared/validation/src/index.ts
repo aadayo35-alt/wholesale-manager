@@ -6,7 +6,16 @@
  */
 
 import { z } from 'zod';
-import { BUSINESS_CATEGORIES, MIN_PASSWORD_LENGTH, ROLES, UNITS } from '@wholesale/constants';
+import {
+  BUSINESS_CATEGORIES,
+  MIN_PASSWORD_LENGTH,
+  PAYMENT_DIRECTIONS,
+  PAYMENT_METHODS,
+  ROLES,
+  STOCK_ADJUSTMENT_REASONS,
+  STOCK_ADJUSTMENT_TYPES,
+  UNITS,
+} from '@wholesale/constants';
 
 export const emailSchema = z
   .string()
@@ -85,6 +94,24 @@ export const supplierSchema = z.object({
   isActive: z.boolean().optional().default(true),
 });
 
+/**
+ * Partial update of a customer. `openingBalance` is deliberately not
+ * editable here: it is an accounting entry, corrected through the ledger.
+ */
+export const updateCustomerSchema = z.object({
+  name: z.string().trim().min(2, 'Customer name is required').max(160).optional(),
+  phone: phoneSchema.optional().nullable(),
+  address: z.string().trim().max(400).optional().nullable(),
+  isActive: z.boolean().optional(),
+});
+
+export const updateSupplierSchema = z.object({
+  name: z.string().trim().min(2, 'Supplier name is required').max(160).optional(),
+  phone: phoneSchema.optional().nullable(),
+  address: z.string().trim().max(400).optional().nullable(),
+  isActive: z.boolean().optional(),
+});
+
 export const saleItemSchema = z.object({
   productId: z.string().cuid('Invalid product'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
@@ -141,12 +168,147 @@ export const listQuerySchema = z.object({
     .transform((value) => (value === undefined ? undefined : value === 'true')),
 });
 
+/* -------------------------------------------------------------------------- */
+/* Phase 2 - payments, adjustments, returns, reports                          */
+/* -------------------------------------------------------------------------- */
+
+export const paymentDirectionSchema = z.enum(
+  PAYMENT_DIRECTIONS as unknown as [string, ...string[]]
+).transform((value) => value as (typeof PAYMENT_DIRECTIONS)[number]);
+
+export const paymentMethodSchema = z.enum(
+  PAYMENT_METHODS as unknown as [string, ...string[]]
+).transform((value) => value as (typeof PAYMENT_METHODS)[number]);
+
+export const createPaymentSchema = z
+  .object({
+    direction: paymentDirectionSchema,
+    amount: z.coerce.number().positive('Amount must be greater than zero').max(1_000_000_000),
+    method: paymentMethodSchema.optional().default('CASH'),
+    saleId: z.string().cuid().optional().nullable(),
+    purchaseId: z.string().cuid().optional().nullable(),
+    customerId: z.string().cuid().optional().nullable(),
+    supplierId: z.string().cuid().optional().nullable(),
+    reference: z.string().trim().max(120).optional().nullable(),
+    notes: z.string().trim().max(1000).optional().nullable(),
+    paidAt: z.coerce.date().optional(),
+  })
+  .superRefine((value, ctx) => {
+    // A payment must point at a party and at the matching invoice, otherwise
+    // the ledger entry cannot be attributed to anyone.
+    if (value.direction === 'RECEIVE' && !value.customerId && !value.saleId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['customerId'],
+        message: 'Select the customer this payment was received from',
+      });
+    }
+    if (value.direction === 'PAY' && !value.supplierId && !value.purchaseId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['supplierId'],
+        message: 'Select the supplier this payment was made to',
+      });
+    }
+    if (value.direction === 'RECEIVE' && value.purchaseId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['purchaseId'],
+        message: 'A customer receipt cannot be linked to a purchase',
+      });
+    }
+    if (value.direction === 'PAY' && value.saleId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['saleId'],
+        message: 'A supplier payment cannot be linked to a sale',
+      });
+    }
+  });
+
+export const stockAdjustmentTypeSchema = z.enum(
+  STOCK_ADJUSTMENT_TYPES as unknown as [string, ...string[]]
+).transform((value) => value as (typeof STOCK_ADJUSTMENT_TYPES)[number]);
+
+export const stockAdjustmentReasonSchema = z.enum(
+  STOCK_ADJUSTMENT_REASONS as unknown as [string, ...string[]]
+).transform((value) => value as (typeof STOCK_ADJUSTMENT_REASONS)[number]);
+
+export const createStockAdjustmentSchema = z
+  .object({
+    productId: z.string().cuid('Select a product'),
+    type: stockAdjustmentTypeSchema,
+    quantity: z.coerce.number().int('Quantity must be a whole number').min(0),
+    reason: stockAdjustmentReasonSchema,
+    notes: z.string().trim().max(1000).optional().nullable(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.type !== 'SET' && value.quantity <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['quantity'],
+        message: 'Quantity must be greater than zero',
+      });
+    }
+  });
+
+export const saleReturnItemSchema = z.object({
+  productId: z.string().cuid('Invalid product'),
+  quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
+  unitPrice: z.coerce.number().min(0).max(1_000_000_000),
+});
+
+export const createSaleReturnSchema = z.object({
+  // A return always belongs to an invoice, so the invoice and the customer
+  // that is credited are always in agreement.
+  saleId: z.string().cuid('Select the invoice the goods are returned against'),
+  customerId: z.string().cuid().optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  items: z.array(saleReturnItemSchema).min(1, 'Add at least one product to the return'),
+});
+
+export const purchaseReturnItemSchema = z.object({
+  productId: z.string().cuid('Invalid product'),
+  quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
+  unitCost: z.coerce.number().min(0).max(1_000_000_000),
+});
+
+export const createPurchaseReturnSchema = z.object({
+  // A return always belongs to a purchase bill.
+  purchaseId: z.string().cuid('Select the purchase the goods are returned against'),
+  supplierId: z.string().cuid().optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+  items: z.array(purchaseReturnItemSchema).min(1, 'Add at least one product to the return'),
+});
+
+export const ledgerQuerySchema = z.object({
+  partyId: z.string().cuid('Select a customer or supplier'),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+
+export const reportQuerySchema = z.object({
+  type: z.enum(['SALES', 'PURCHASES', 'INVENTORY', 'CUSTOMER_LEDGER', 'SUPPLIER_LEDGER']),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  partyId: z.string().cuid().optional(),
+  format: z.enum(['json', 'xlsx', 'pdf']).optional().default('json'),
+});
+
 export type LoginInput = z.infer<typeof loginSchema>;
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type ProductInput = z.infer<typeof productSchema>;
 export type CustomerInput = z.infer<typeof customerSchema>;
 export type SupplierInput = z.infer<typeof supplierSchema>;
+export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;
+export type UpdateSupplierInput = z.infer<typeof updateSupplierSchema>;
 export type CreateSaleInput = z.infer<typeof createSaleSchema>;
 export type CreatePurchaseInput = z.infer<typeof createPurchaseSchema>;
 export type ShopProfileInput = z.infer<typeof shopProfileSchema>;
 export type ListQuery = z.infer<typeof listQuerySchema>;
+export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
+export type CreateStockAdjustmentInput = z.infer<typeof createStockAdjustmentSchema>;
+export type CreateSaleReturnInput = z.infer<typeof createSaleReturnSchema>;
+export type CreatePurchaseReturnInput = z.infer<typeof createPurchaseReturnSchema>;
+export type LedgerQuery = z.infer<typeof ledgerQuerySchema>;
+export type ReportQuery = z.infer<typeof reportQuerySchema>;

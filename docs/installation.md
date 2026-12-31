@@ -239,8 +239,11 @@ It confirms:
 | `bun run db:reset`           | Reset the database and re-apply migrations     |
 
 The web dev server runs on `http://localhost:5173` and proxies `/api` and
-`/socket.io` to the API on port 3000, so no CORS configuration is needed in
-development.
+`/socket.io` to the API, so no CORS configuration is needed in development.
+The proxy target is set with `VITE_API_PROXY_TARGET` in `.env`
+(`http://localhost:4000` in this repository, port 3000 in a default
+installation) and is only used by the dev server - a production build always
+calls the API on its own origin.
 
 ---
 

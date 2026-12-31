@@ -1,16 +1,29 @@
 /**
  * Server entry point.
  */
+// The client bootstrap must run before anything imports `@prisma/client`,
+// otherwise an out of date client would already be in memory.
+import './lib/ensure-prisma-client.js';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './lib/logger.js';
-import { prisma, disconnectPrisma } from './lib/prisma.js';
+import { prisma, disconnectPrisma, assertPrismaClientIsCurrent } from './lib/prisma.js';
 import { initSocket } from './lib/socket.js';
 
 async function main(): Promise<void> {
+  // Fail fast with a clear message when the generated client is older than
+  // the schema. Without this check the first sale would die with
+  // "Cannot read properties of undefined (reading 'create')".
+  try {
+    assertPrismaClientIsCurrent();
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+
   // Fail fast with a clear message when the database is unreachable.
   try {
     await prisma.$connect();

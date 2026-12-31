@@ -55,6 +55,15 @@ export function errorHandler(
   } else if (error instanceof Error) {
     logger.error('Unhandled error', { message: error.message, stack: error.stack });
     message = env.isProduction ? 'An unexpected error occurred' : error.message;
+
+    // A stale generated Prisma Client is the one failure the shop cannot
+    // understand from the message alone, so it is translated into something
+    // actionable.
+    if (/reading 'create'/.test(error.message)) {
+      code = 'CLIENT_OUT_OF_DATE';
+      message =
+        'The server database client is out of date. Run "bunx prisma generate" in apps/server and restart the server.';
+    }
   }
 
   res.status(statusCode).json({

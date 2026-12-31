@@ -1,0 +1,249 @@
+// Prisma schema for Wholesale Manager.
+//
+// Each customer installation owns its own PostgreSQL database (see docs/database.md),
+// while the schema itself is shared across all installations. Shop branding and
+// tenant-level settings live in the `Shop` table so the reusable application code
+// never hardcodes a specific customer.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Installation-level configuration (branding, contacts, preferences).
+model Shop {
+  id                  String   @id @default(cuid())
+  name                String
+  legalName           String?
+  ownerName           String
+  phone               String
+  secondaryPhone      String?
+  email               String?
+  address             String
+  city                String
+  province            String?
+  country             String   @default("Pakistan")
+  currency            String   @default("PKR")
+  categories          String[] @default([])
+  taxIdentifier       String?
+  logoUrl             String?
+  invoicePrefix       String   @default("INV")
+  fiscalYearStartMonth Int     @default(1)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+/// Application user. Passwords are stored as bcrypt hashes only.
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  phone        String?
+  passwordHash String
+  role         String    @default("CASHIER")
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions   Session[]
+  sales      Sale[]
+  purchases  Purchase[]
+  movements  StockMovement[]
+
+  @@index([role])
+}
+
+/// Server-side session records (JWT id + refresh-less offline-friendly sessions).
+model Session {
+  id        String   @id @default(cuid())
+  tokenId   String   @unique
+  userId    String
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  parentId    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@index([parentId])
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  sku            String   @unique
+  name           String
+  description    String?
+  categoryId     String?
+  unit           String   @default("PIECE")
+  purchasePrice  Decimal  @default(0) @db.Decimal(14, 2)
+  salePrice      Decimal  @default(0) @db.Decimal(14, 2)
+  taxRate        Decimal  @default(0) @db.Decimal(5, 2)
+  stockQuantity  Int      @default(0)
+  reorderLevel   Int      @default(0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  category  Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  saleItems SaleItem[]
+  purchaseItems PurchaseItem[]
+  movements StockMovement[]
+
+  @@index([categoryId])
+  @@index([name])
+}
+
+model Customer {
+  id             String   @id @default(cuid())
+  code           String   @unique
+  name           String
+  phone          String?
+  address        String?
+  openingBalance Decimal  @default(0) @db.Decimal(14, 2)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  sales Sale[]
+
+  @@index([name])
+}
+
+model Supplier {
+  id             String   @id @default(cuid())
+  code           String   @unique
+  name           String
+  phone          String?
+  address        String?
+  openingBalance Decimal  @default(0) @db.Decimal(14, 2)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  purchases Purchase[]
+
+  @@index([name])
+}
+
+model Sale {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique
+  customerId    String?
+  userId        String?
+  status        String   @default("COMPLETED")
+  paymentStatus String   @default("UNPAID")
+  subtotal      Decimal  @default(0) @db.Decimal(14, 2)
+  discount      Decimal  @default(0) @db.Decimal(14, 2)
+  taxAmount     Decimal  @default(0) @db.Decimal(14, 2)
+  total         Decimal  @default(0) @db.Decimal(14, 2)
+  paidAmount    Decimal  @default(0) @db.Decimal(14, 2)
+  balance       Decimal  @default(0) @db.Decimal(14, 2)
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  user     User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items    SaleItem[]
+
+  @@index([createdAt])
+  @@index([paymentStatus])
+}
+
+model SaleItem {
+  id        String  @id @default(cuid())
+  saleId    String
+  productId String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(14, 2)
+  discount  Decimal @default(0) @db.Decimal(14, 2)
+  taxRate   Decimal @default(0) @db.Decimal(5, 2)
+  total     Decimal @db.Decimal(14, 2)
+
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+model Purchase {
+  id              String   @id @default(cuid())
+  referenceNumber String   @unique
+  supplierId      String?
+  userId          String?
+  status          String   @default("COMPLETED")
+  paymentStatus   String   @default("UNPAID")
+  subtotal        Decimal  @default(0) @db.Decimal(14, 2)
+  total           Decimal  @default(0) @db.Decimal(14, 2)
+  paidAmount      Decimal  @default(0) @db.Decimal(14, 2)
+  balance         Decimal  @default(0) @db.Decimal(14, 2)
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  supplier Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  user     User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items    PurchaseItem[]
+
+  @@index([createdAt])
+  @@index([paymentStatus])
+}
+
+model PurchaseItem {
+  id        String  @id @default(cuid())
+  purchaseId String
+  productId String
+  quantity  Int
+  unitCost  Decimal @db.Decimal(14, 2)
+  total     Decimal @db.Decimal(14, 2)
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
+  @@index([productId])
+}
+
+/// Append-only ledger of every stock change, used to explain stock balances.
+model StockMovement {
+  id         String   @id @default(cuid())
+  productId  String
+  userId     String?
+  type       String
+  quantity   Int
+  balanceAfter Int
+  reference  String?
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([productId])
+  @@index([createdAt])
+}

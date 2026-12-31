@@ -1,0 +1,75 @@
+/**
+ * Suppliers page.
+ */
+import { useQuery } from '@tanstack/react-query';
+import { apiGetData } from '@/lib/apiClient';
+import { useAuth } from '@/contexts/AuthContext';
+import { DataListPage, type Column } from '@/components/data/DataListPage';
+import { formatCurrency } from '@/lib/format';
+import type { Supplier } from '@wholesale/types';
+
+export function SuppliersPage() {
+  const { shop } = useAuth();
+
+  const query = useQuery({
+    queryKey: ['suppliers'],
+    queryFn: () => apiGetData<Supplier[]>('/suppliers'),
+  });
+
+  const columns: Column<Supplier>[] = [
+    {
+      key: 'name',
+      header: 'Supplier',
+      render: (supplier) => (
+        <div className="min-w-0">
+          <p className="truncate font-medium text-navy-900">{supplier.name}</p>
+          <p className="truncate text-xs text-slate-500">{supplier.code}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'phone',
+      header: 'Phone',
+      render: (supplier) => <span className="text-slate-600">{supplier.phone ?? '-'}</span>,
+    },
+    {
+      key: 'address',
+      header: 'Address',
+      render: (supplier) => <span className="text-slate-600">{supplier.address ?? '-'}</span>,
+    },
+    {
+      key: 'balance',
+      header: 'Payable',
+      render: (supplier) => (
+        <span className={supplier.balance > 0 ? 'font-medium text-orange-600' : 'text-slate-600'}>
+          {formatCurrency(supplier.balance, shop?.currency)}
+        </span>
+      ),
+      className: 'text-right',
+    },
+  ];
+
+  return (
+    <DataListPage
+      columns={columns}
+      rows={query.data}
+      isLoading={query.isLoading}
+      isError={query.isError}
+      onRetry={() => void query.refetch()}
+      emptyTitle="No suppliers yet"
+      emptyDescription="Suppliers you record will appear here with the amount payable."
+      rowKey={(supplier) => supplier.id}
+      mobileCard={(supplier) => (
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-navy-900">{supplier.name}</p>
+            <p className="truncate text-xs text-slate-500">{supplier.phone ?? supplier.code}</p>
+          </div>
+          <p className="shrink-0 text-sm font-semibold text-navy-900">
+            {formatCurrency(supplier.balance, shop?.currency)}
+          </p>
+        </div>
+      )}
+    />
+  );
+}

@@ -1,0 +1,222 @@
+/**
+ * Sales service - transactional creation of invoices with stock movements.
+ */
+import { prisma } from '../lib/prisma.js';
+import { AppError } from '../lib/errors.js';
+import { broadcast, events } from '../lib/socket.js';
+import type { PaymentStatus, SaleStatus } from '@wholesale/constants';
+import type { Sale, SaleItem } from '@wholesale/types';
+
+export interface SaleInput {
+  customerId?: string | null;
+  discount: number;
+  paidAmount: number;
+  notes?: string | null;
+  items: { productId: string; quantity: number; unitPrice: number; discount: number }[];
+}
+
+function toPaymentStatus(total: number, paid: number): PaymentStatus {
+  if (paid <= 0) return 'UNPAID';
+  if (paid + 0.001 >= total) return 'PAID';
+  return 'PARTIAL';
+}
+
+async function nextInvoiceNumber(prefix: string): Promise<string> {
+  const year = new Date().getFullYear();
+  const pattern = `${prefix}-${year}-`;
+  const last = await prisma.sale.findFirst({
+    where: { invoiceNumber: { startsWith: pattern } },
+    orderBy: { invoiceNumber: 'desc' },
+    select: { invoiceNumber: true },
+  });
+
+  const lastSequence = last
+    ? Number.parseInt(last.invoiceNumber.slice(pattern.length), 10) || 0
+    : 0;
+
+  return `${pattern}${String(lastSequence + 1).padStart(4, '0')}`;
+}
+
+export async function listSales(options: { page: number; pageSize: number; search?: string }) {
+  const where = options.search
+    ? {
+        invoiceNumber: { contains: options.search, mode: 'insensitive' as const },
+      }
+    : {};
+
+  const [total, sales] = await Promise.all([
+    prisma.sale.count({ where }),
+    prisma.sale.findMany({
+      where,
+      include: { customer: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      skip: (options.page - 1) * options.pageSize,
+      take: options.pageSize,
+    }),
+  ]);
+
+  return {
+    items: sales.map(
+      (sale): Sale => ({
+        id: sale.id,
+        invoiceNumber: sale.invoiceNumber,
+        customerId: sale.customerId,
+        customerName: sale.customer?.name ?? null,
+        status: sale.status as SaleStatus,
+        paymentStatus: sale.paymentStatus as PaymentStatus,
+        subtotal: Number(sale.subtotal),
+        discount: Number(sale.discount),
+        taxAmount: Number(sale.taxAmount),
+        total: Number(sale.total),
+        paidAmount: Number(sale.paidAmount),
+        balance: Number(sale.balance),
+        createdAt: sale.createdAt.toISOString(),
+      }),
+    ),
+    page: options.page,
+    pageSize: options.pageSize,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / options.pageSize)),
+  };
+}
+
+export async function getSale(id: string): Promise<Sale> {
+  const sale = await prisma.sale.findUnique({
+    where: { id },
+    include: {
+      customer: { select: { name: true } },
+      items: { include: { product: { select: { name: true, sku: true } } } },
+    },
+  });
+  if (!sale) throw AppError.notFound('Sale not found');
+
+  const items: SaleItem[] = sale.items.map((item) => ({
+    id: item.id,
+    productId: item.productId,
+    productName: item.product.name,
+    sku: item.product.sku,
+    quantity: item.quantity,
+    unitPrice: Number(item.unitPrice),
+    discount: Number(item.discount),
+    taxRate: Number(item.taxRate),
+    total: Number(item.total),
+  }));
+
+  return {
+    id: sale.id,
+    invoiceNumber: sale.invoiceNumber,
+    customerId: sale.customerId,
+    customerName: sale.customer?.name ?? null,
+    status: sale.status as SaleStatus,
+    paymentStatus: sale.paymentStatus as PaymentStatus,
+    subtotal: Number(sale.subtotal),
+    discount: Number(sale.discount),
+    taxAmount: Number(sale.taxAmount),
+    total: Number(sale.total),
+    paidAmount: Number(sale.paidAmount),
+    balance: Number(sale.balance),
+    createdAt: sale.createdAt.toISOString(),
+    items,
+  };
+}
+
+export async function createSale(input: SaleInput, userId: string | null): Promise<Sale> {
+  if (input.items.length === 0) throw AppError.badRequest('Add at least one product to the sale');
+  const products = await prisma.product.findMany({
+    where: { id: { in: input.items.map((item) => item.productId) } },
+  });
+
+  if (products.length !== input.items.length) {
+    throw AppError.badRequest('One or more selected products do not exist');
+  }
+
+  for (const item of input.items) {
+    const product = products.find((candidate) => candidate.id === item.productId);
+    if (!product) throw AppError.notFound(`Product ${item.productId} not found`);
+    if (product.stockQuantity < item.quantity) {
+      throw AppError.conflict(
+        `Insufficient stock for ${product.name} (available ${product.stockQuantity}, requested ${item.quantity})`,
+      );
+    }
+  }
+
+  const shop = await prisma.shop.findFirst({ orderBy: { createdAt: 'asc' } });
+  const invoiceNumber = await nextInvoiceNumber(shop?.invoicePrefix ?? 'INV');
+
+  const sale = await prisma.$transaction(async (tx) => {
+    let subtotal = 0;
+    let taxAmount = 0;
+
+    const lineItems = input.items.map((item) => {
+      const product = products.find((candidate) => candidate.id === item.productId)!;
+      const gross = item.quantity * item.unitPrice;
+      const net = gross - item.discount;
+      const tax = (net * Number(product.taxRate)) / 100;
+      subtotal += net;
+      taxAmount += tax;
+      return {
+        productId: item.productId,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        discount: item.discount,
+        taxRate: Number(product.taxRate),
+        total: net + tax,
+      };
+    });
+
+    const total = Math.max(0, subtotal + taxAmount - input.discount);
+    const paidAmount = Math.min(input.paidAmount, total);
+
+    const created = await tx.sale.create({
+      data: {
+        invoiceNumber,
+        customerId: input.customerId ?? null,
+        userId,
+        status: 'COMPLETED',
+        paymentStatus: toPaymentStatus(total, paidAmount),
+        subtotal,
+        discount: input.discount,
+        taxAmount,
+        total,
+        paidAmount,
+        balance: total - paidAmount,
+        notes: input.notes ?? null,
+        items: { create: lineItems },
+      },
+    });
+
+    for (const item of input.items) {
+      const updated = await tx.product.update({
+        where: { id: item.productId },
+        data: { stockQuantity: { decrement: item.quantity } },
+        select: { stockQuantity: true },
+      });
+
+      await tx.stockMovement.create({
+        data: {
+          productId: item.productId,
+          userId,
+          type: 'SALE',
+          quantity: -item.quantity,
+          balanceAfter: updated.stockQuantity,
+          reference: invoiceNumber,
+          notes: 'Sale',
+        },
+      });
+    }
+
+    return created;
+  });
+
+  const created = await getSale(sale.id);
+
+  // Tell every connected client that sales and stock have changed.
+  broadcast(events.SALE_CREATED, {
+    id: created.id,
+    invoiceNumber: created.invoiceNumber,
+    total: created.total,
+  });
+  broadcast(events.DASHBOARD_UPDATED, { reason: 'sale' });
+
+  return created;
+}

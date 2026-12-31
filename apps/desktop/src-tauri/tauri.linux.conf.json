@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Wholesale Manager Desktop",
+  "mainBinaryName": "Wholesale Manager",
+  "bundle": {
+    "active": false,
+    "targets": "all"
+  }
+}

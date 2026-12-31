@@ -11,6 +11,8 @@
     "db:generate": "node scripts/generate-client.mjs",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
+    "db:status": "prisma migrate status",
+    "db:backup": "node scripts/backup-db.mjs",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force",
     "db:cleanup-demo": "tsx src/scripts/cleanup-demo-data.ts",

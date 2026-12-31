@@ -49,6 +49,14 @@ export function errorHandler(
       statusCode = 404;
       code = 'NOT_FOUND';
       message = 'Record not found';
+    } else if (error.code === 'P2022') {
+      // The database is missing a column of the schema. This happens when a
+      // migration was not applied on this computer.
+      statusCode = 500;
+      code = 'DATABASE_OUT_OF_DATE';
+      const column = (error.meta as { column?: string } | undefined)?.column ?? 'a required column';
+      message =
+        `The database is missing the column "${column}". Run "bun run db:deploy" in apps/server and start the server again.`;
     } else {
       logger.error('Prisma error', { code: error.code, message: error.message });
     }

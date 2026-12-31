@@ -25,6 +25,8 @@ logs/
 # folder that happens to be called "data" is still tracked.
 /data/
 *.dump
+# Database backups made with "bun run db:backup".
+/backups/
 
 # Generated Prisma artifacts
 apps/server/node_modules/.prisma

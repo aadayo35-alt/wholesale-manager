@@ -11,6 +11,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './lib/logger.js';
 import { prisma, disconnectPrisma, assertPrismaClientIsCurrent } from './lib/prisma.js';
+import { ensureDatabaseSchemaIsCurrent } from './lib/ensure-database-schema.js';
 import { initSocket } from './lib/socket.js';
 
 async function main(): Promise<void> {
@@ -35,6 +36,17 @@ async function main(): Promise<void> {
     logger.error('Unable to connect to the database. Check DATABASE_URL and that PostgreSQL is running.', {
       message: error instanceof Error ? error.message : String(error),
     });
+    process.exit(1);
+  }
+
+  // The database has to have the columns the schema describes. When a
+  // migration was not applied on this computer, the pending ones are applied
+  // here - otherwise every query that touches the missing column fails with
+  // "the column does not exist in the current database" (Prisma P2022).
+  try {
+    await ensureDatabaseSchemaIsCurrent();
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
 

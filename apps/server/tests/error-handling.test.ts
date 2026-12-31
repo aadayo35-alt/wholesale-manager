@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { Request, Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { errorHandler } from '../src/middleware/error.js';
 
 /** Runs the error handler and returns the JSON body it sent. */
@@ -43,5 +44,20 @@ describe('stale Prisma Client', () => {
 
     expect(body.error.code).toBe('INTERNAL_ERROR');
     expect(body.error.message).not.toContain('prisma generate');
+  });
+
+  test('turns a missing column into an instruction', () => {
+    const error = new Prisma.PrismaClientKnownRequestError('column does not exist', {
+      code: 'P2022',
+      clientVersion: '6.19.3',
+      meta: { column: 'Sale.creditedAmount' },
+    });
+
+    const { status, body } = handle(error);
+
+    expect(status).toBe(500);
+    expect(body.error.code).toBe('DATABASE_OUT_OF_DATE');
+    expect(body.error.message).toContain('Sale.creditedAmount');
+    expect(body.error.message).toContain('db:deploy');
   });
 });

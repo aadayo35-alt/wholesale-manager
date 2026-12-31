@@ -37,8 +37,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
     todayPurchases,
     receivableAgg,
     payableAgg,
-    stockValueAgg,
-    lowStockRaw,
+    products,
     recentSales,
     recentPurchases,
     trendSales,
@@ -60,10 +59,6 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       where: {},
       _sum: { balance: true },
     }),
-    prisma.product.aggregate({
-      where: { isActive: true },
-      _sum: { stockQuantity: true },
-    }),
     prisma.product.findMany({
       where: { isActive: true },
       select: {
@@ -73,6 +68,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
         stockQuantity: true,
         reorderLevel: true,
         unit: true,
+        salePrice: true,
         category: { select: { name: true } },
       },
       orderBy: [{ stockQuantity: 'asc' }, { name: 'asc' }],
@@ -95,16 +91,16 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
   ]);
 
   // Stock value uses the product's own sale price as the valuation basis.
-  const products = await prisma.product.findMany({
-    where: { isActive: true },
-    select: { stockQuantity: true, salePrice: true },
-  });
-  const totalStockValue = products.reduce(
-    (sum, product) => sum + toNumber(product.salePrice) * product.stockQuantity,
-    0,
-  );
+  // The same product scan feeds both the valuation and the low-stock list, so
+  // the catalogue is only read once per dashboard request.
+  let totalStockValue = 0;
+  let unitsInStock = 0;
+  for (const product of products) {
+    totalStockValue += toNumber(product.salePrice) * product.stockQuantity;
+    unitsInStock += product.stockQuantity;
+  }
 
-  const lowStockItems: LowStockItem[] = lowStockRaw
+  const lowStockItems: LowStockItem[] = products
     .filter((product) => {
       const threshold = product.reorderLevel > 0 ? product.reorderLevel : LOW_STOCK_THRESHOLD;
       return product.stockQuantity <= threshold;
@@ -161,7 +157,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       label: 'Total Stock Value',
       value: totalStockValue,
       format: 'currency',
-      hint: `Valued at sale price across ${toNumber(stockValueAgg._sum.stockQuantity)} units in stock`,
+      hint: `Valued at sale price across ${unitsInStock} units in stock`,
     },
   ];
 

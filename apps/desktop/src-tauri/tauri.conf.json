@@ -4,27 +4,15 @@
   "version": "0.1.0",
   "identifier": "com.wholesalemanager.desktop",
   "build": {
-    "frontendDist": "../web/dist",
+    "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "bun run --cwd ../web dev",
     "beforeBuildCommand": "bun run --cwd ../web build"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Wholesale Manager",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 1024,
-        "minHeight": 640,
-        "resizable": true,
-        "fullscreen": false,
-        "center": true,
-        "theme": "Light"
-      }
-    ],
+    "windows": [],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:3000 ws://localhost:3000 ipc: http://ipc.localhost"
+      "csp": "default-src 'self' http://127.0.0.1:3000 https://127.0.0.1:3000 http://localhost:3000 https://localhost:3000; img-src 'self' data: asset: http://asset.localhost http://127.0.0.1:3000 https://127.0.0.1:3000; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:3000 https://127.0.0.1:3000 ws://127.0.0.1:3000 ipc: http://ipc.localhost"
     }
   },
   "bundle": {

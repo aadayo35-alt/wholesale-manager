@@ -65,15 +65,15 @@ wholesale-manager/
 ├─ apps/
 │  ├─ web/          React + TypeScript + Vite + Tailwind (SPA + PWA)
 │  ├─ server/       Node.js + Express + TypeScript + Prisma (REST + Socket.IO)
-│  └─ desktop/      Tauri shell that embeds the same web bundle
+│  └─ desktop/      Tauri shell that opens the same web application
 ├─ shared/
 │  ├─ types/        API contract types (request/response shapes)
 │  ├─ validation/   Zod schemas shared by client and server
 │  └─ constants/    Roles, navigation model, units, currency defaults
 ├─ installer/
-│  ├─ windows/      Service + database installation scripts
-│  ├─ network/      LAN address discovery, firewall rules, connectivity test
-│  └─ certificates/ Local TLS certificate generation for PWA install
+│  ├─ payload/      The offline installer (install, update, backup, restore,
+│  │                uninstall, check) and its shared helpers
+│  └─ build/        The builder that assembles the offline bundle
 └─ docs/            Architecture, installation, database, network setup
 ```
 
@@ -152,14 +152,32 @@ shop network.
 
 Service workers only run in a secure context. `http://192.168.x.x` is *not*
 secure, so the installation generates a self-signed certificate for the shop
-computer's LAN address and installs it on each phone once. See
-`installer/certificates/README.md`.
+computer's LAN address and installs it on each phone once. The certificate is
+created by `installer/payload/lib/Certificate.ps1` and is trusted in the
+certificate store of the shop computer.
 
 ### Tauri for the desktop build
 
-Tauri produces a small, fast Windows executable that reuses the same web
-bundle. The desktop app is a client of the same local API, so there is exactly
-one place where business logic runs.
+Tauri produces a small, fast Windows executable that is a native window around
+the local server. The window loads the address of the local API
+(`http://127.0.0.1:3000` by default, overridable with `WHOLESALE_APP_URL`),
+so the session cookie is a first-party cookie of the API origin and the
+sign-in behaves exactly like it does in a browser. The desktop app is a client
+of the same local API, so there is exactly one place where business logic
+runs.
+
+### One-click offline installer
+
+The shop computer installs the application from a folder that contains
+everything: Node.js, PostgreSQL, NSSM, the compiled application and the
+Windows migration engine of Prisma. `installer/payload/Install.ps1` unpacks
+the runtime, creates a private database cluster, registers the two Windows
+services, applies the migrations, seeds the owner account, issues the
+certificate and configures the firewall - all without touching the network.
+
+The database, the configuration and the backups live in
+`C:\ProgramData\WholesaleManager`, outside the application folder, so an
+update can replace the application files without ever touching the data.
 
 ### One balance rule for every invoice
 
@@ -241,3 +259,19 @@ The core application is customer agnostic. Adding a second shop requires:
 No code changes are needed. If shops ever need to run from one host, the
 `Shop` table is already the tenant boundary and every business table can be
 scoped by `shopId` in a later migration.
+
+## 8. Deliberately not built
+
+These are the parts of a server deployment that this product does not need,
+because every installation is a single shop computer with one Node.js
+process beside its own PostgreSQL:
+
+- **Horizontal scaling** - the application runs as one Windows service. There
+  is no second instance to keep in step, so no session sharing is needed.
+- **Load balancers** - the API listens on one port of one machine, reachable
+  over the shop Wi-Fi.
+- **Circuit breakers** - there is only one downstream dependency (the local
+  PostgreSQL). The queries fail fast and the API answers with a clear error.
+- **Redis** - the cache of the shop profile is an in-process cache with a
+  time to live, which is enough for a single process and saves the shop an
+  extra service to install and to back up.

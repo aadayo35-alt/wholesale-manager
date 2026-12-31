@@ -53,11 +53,22 @@ export async function buildReport(options: ReportOptions): Promise<ReportDefinit
 }
 
 async function buildSalesReport(options: ReportOptions): Promise<ReportDefinition> {
+  // Only the item count is reported, so the item rows (and the joined product
+  // rows behind them) are counted in the database instead of being loaded.
   const sales = await prisma.sale.findMany({
     where: buildDateFilter(options.from, options.to),
-    include: {
+    select: {
+      createdAt: true,
+      invoiceNumber: true,
+      subtotal: true,
+      discount: true,
+      taxAmount: true,
+      total: true,
+      paidAmount: true,
+      balance: true,
+      paymentStatus: true,
       customer: { select: { name: true } },
-      items: { include: { product: { select: { name: true, sku: true } } } },
+      _count: { select: { items: true } },
     },
     orderBy: { createdAt: 'asc' },
   });
@@ -66,7 +77,7 @@ async function buildSalesReport(options: ReportOptions): Promise<ReportDefinitio
     Date: sale.createdAt.toISOString().slice(0, 10),
     Invoice: sale.invoiceNumber,
     Customer: sale.customer?.name ?? 'Walk-in customer',
-    Items: sale.items.length,
+    Items: sale._count.items,
     Subtotal: Number(sale.subtotal),
     Discount: Number(sale.discount),
     Tax: Number(sale.taxAmount),
@@ -98,9 +109,16 @@ async function buildSalesReport(options: ReportOptions): Promise<ReportDefinitio
 async function buildPurchasesReport(options: ReportOptions): Promise<ReportDefinition> {
   const purchases = await prisma.purchase.findMany({
     where: buildDateFilter(options.from, options.to),
-    include: {
+    select: {
+      createdAt: true,
+      referenceNumber: true,
+      subtotal: true,
+      total: true,
+      paidAmount: true,
+      balance: true,
+      paymentStatus: true,
       supplier: { select: { name: true } },
-      items: { include: { product: { select: { name: true, sku: true } } } },
+      _count: { select: { items: true } },
     },
     orderBy: { createdAt: 'asc' },
   });
@@ -109,7 +127,7 @@ async function buildPurchasesReport(options: ReportOptions): Promise<ReportDefin
     Date: purchase.createdAt.toISOString().slice(0, 10),
     Reference: purchase.referenceNumber,
     Supplier: purchase.supplier?.name ?? 'Unnamed supplier',
-    Items: purchase.items.length,
+    Items: purchase._count.items,
     Subtotal: Number(purchase.subtotal),
     Total: Number(purchase.total),
     Paid: Number(purchase.paidAmount),
@@ -137,7 +155,16 @@ async function buildPurchasesReport(options: ReportOptions): Promise<ReportDefin
 
 async function buildInventoryReport(): Promise<ReportDefinition> {
   const products = await prisma.product.findMany({
-    include: { category: { select: { name: true } } },
+    select: {
+      sku: true,
+      name: true,
+      unit: true,
+      stockQuantity: true,
+      reorderLevel: true,
+      purchasePrice: true,
+      salePrice: true,
+      category: { select: { name: true } },
+    },
     orderBy: { name: 'asc' },
   });
 

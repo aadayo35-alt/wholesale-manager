@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiSendData, ApiError } from '@/lib/apiClient';
+import { patchCachedLists } from '@/lib/optimistic';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Field, FormErrorBanner, TextArea, TextInput } from '@/components/ui/Form';
@@ -76,18 +77,44 @@ export function PartyForm({ open, onClose, type, party }: PartyFormProps) {
         ? apiSendData<Customer | Supplier>(`/${collection}/${party.id}`, 'PUT', body)
         : apiSendData<Customer | Supplier>(`/${collection}`, 'POST', body);
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [collection] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      onClose();
+    // Editing a party only changes contact details, so the cached list is
+    // updated straight away. If the server rejects the change the previous
+    // list is restored and the error is shown.
+    onMutate: async () => {
+      if (!party) return undefined;
+      const restore = patchCachedLists<Customer & Supplier>(
+        queryClient,
+        [[collection]],
+        (item) =>
+          item.id === party.id
+            ? {
+                ...item,
+                name: form.name.trim(),
+                phone: form.phone.trim() || null,
+                address: form.address.trim() || null,
+                isActive: form.isActive,
+              }
+            : item,
+      );
+      return { restore };
     },
-    onError: (caught) => {
+    onError: (caught, _variables, context) => {
+      context?.restore();
       if (caught instanceof ApiError) {
         setError(caught.message);
         setFieldErrors(caught.fieldErrors);
       } else {
         setError(`The ${label} could not be saved.`);
       }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      onClose();
+    },
+    onSettled: () => {
+      // The server response is the source of truth, so the list is reloaded
+      // once the optimistic change has been confirmed or rolled back.
+      void queryClient.invalidateQueries({ queryKey: [collection] });
     },
   });
 

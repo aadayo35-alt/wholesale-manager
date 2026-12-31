@@ -4,12 +4,13 @@
  * A searchable dropdown of products that keeps the stock level visible, so the
  * person recording a sale or purchase can pick the right item quickly.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Search } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { formatNumber } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { Paginated, Product } from '@wholesale/types';
 
 interface ProductPickerProps {
@@ -37,14 +38,17 @@ export function ProductPicker({
   // The chosen product is kept locally so the label stays correct even after
   // the list is filtered by a search term.
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
+  // Only the settled search term reaches the API, so typing does not flood
+  // the shop server with requests.
+  const debouncedSearch = useDebouncedValue(search, 250);
 
   const query = useQuery({
-    queryKey: ['products', 'picker', search],
+    queryKey: ['products', 'picker', debouncedSearch],
     queryFn: () =>
       apiGetData<Paginated<Product>>('/products', {
         page: 1,
         pageSize: 50,
-        search: search || undefined,
+        search: debouncedSearch || undefined,
       }),
     enabled: open,
   });
@@ -56,6 +60,9 @@ export function ProductPicker({
 
   const selected = products.find((product) => product.id === value);
   const label_ = selected ? `${selected.name} (${selected.sku})` : selectedLabel;
+  // While the debounce is still pending the list shows the previous result,
+  // so it is dimmed to make it clear the list is about to change.
+  const isSettling = search !== debouncedSearch;
 
   return (
     <div className="relative w-full">
@@ -102,7 +109,7 @@ export function ProductPicker({
               </div>
             </div>
 
-            <ul className="max-h-64 overflow-y-auto">
+            <ul className={cn('max-h-64 overflow-y-auto', isSettling && 'opacity-60')}>
               {query.isLoading ? (
                 <li className="px-3 py-3 text-sm text-slate-500">Loading products...</li>
               ) : products.length === 0 ? (

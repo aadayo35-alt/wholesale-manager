@@ -41,9 +41,12 @@ to another device.
 
 ## 3. Find the address to share
 
+The offline installer prints the address at the end of the installation. To
+find it again at any time:
+
 ```powershell
-cd installer\network
-.\get-lan-address.ps1
+Get-NetIPAddress -AddressFamily IPv4 |
+    Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' }
 ```
 
 Share this URL with staff:
@@ -55,13 +58,17 @@ https://192.168.1.10:3000    (production, after step 5)
 
 ## 4. Firewall
 
-```powershell
-cd installer\network
-.\configure-firewall.ps1 -Port 3000
-```
+The offline installer writes these rules itself:
 
-This allows inbound TCP 3000 from the local subnet only and blocks inbound
-TCP 5432 from any remote network.
+- inbound TCP for the API port is allowed from the local subnet only
+- inbound TCP 5432 is blocked for every remote network
+
+To apply them again by hand (for example after the port was changed):
+
+```powershell
+cd installer\payload
+.\lib\Firewall.ps1 -Port 3000
+```
 
 Make sure the Windows network profile is **Private**, otherwise the rules do
 not apply:
@@ -76,20 +83,37 @@ Service workers and offline caching require a secure context. `http://192.168.x.
 is not one, so the installation uses a self-signed certificate for the shop
 computer's LAN address.
 
-```powershell
-cd installer\certificates
-.\generate-certificate.ps1 -Hosts localhost,127.0.0.1,192.168.1.10
+The offline installer creates the certificate itself. It is valid for
+`localhost`, `127.0.0.1`, the LAN address of the computer and its name, and it
+is trusted in the certificate store of the shop computer, so the browser there
+accepts it without a warning.
+
+The certificate and its key are written to:
+
+```text
+C:\ProgramData\WholesaleManager\certificates\server.crt
+C:\ProgramData\WholesaleManager\certificates\server.key
 ```
 
-Then configure the server:
+The installer also writes these two values into the configuration file, and
+the server switches to HTTPS automatically when it finds them:
 
 ```dotenv
-SSL_KEY_PATH=C:\WholesaleManager\installer\certificates\wholesale-manager.key
-SSL_CERT_PATH=C:\WholesaleManager\installer\certificates\wholesale-manager.crt
+SSL_KEY_PATH=C:\ProgramData\WholesaleManager\certificates\server.key
+SSL_CERT_PATH=C:\ProgramData\WholesaleManager\certificates\server.crt
 COOKIE_SECURE=true
 ```
 
-The server detects both variables and switches to HTTPS automatically.
+When the application is installed from the source code instead, the
+certificate is created with the helper of the installer:
+
+```powershell
+cd installer\payload
+.\lib\Certificate.ps1 -Hosts localhost,127.0.0.1,192.168.1.10 `
+    -OutputDirectory C:\ProgramData\WholesaleManager\certificates `
+    -KeyPath C:\ProgramData\WholesaleManager\certificates\server.key `
+    -CertPath C:\ProgramData\WholesaleManager\certificates\server.crt
+```
 
 ### Trust the certificate on each phone
 
@@ -104,21 +128,21 @@ After trusting, `https://192.168.1.10:3000` must load without a browser warning.
 
 From any other device on the same Wi-Fi:
 
+From any other device on the same Wi-Fi:
+
 ```powershell
-cd installer\network
-.\test-connection.ps1 -ServerAddress 192.168.1.10
+Invoke-WebRequest -Uri https://192.168.1.10:3000/api/v1/health -SkipCertificateCheck
 ```
 
-Expected output:
+Expected output: a healthy answer with `"status":"ok"`.
 
+The database must **not** answer from the LAN:
+
+```powershell
+Test-NetConnection -ComputerName 192.168.1.10 -Port 5432
 ```
-[1/3] API health endpoint...
-      OK - service wholesale-manager-api, database up
-[2/3] Public shop configuration...
-      OK - Muzamil Wholesale Shop, Larkana
-[3/3] PostgreSQL exposure check (must be blocked)...
-      OK - port 5432 is not reachable from the LAN
-```
+
+Expected output: `TcpTestSucceeded : False`.
 
 **If step 3 reports the port is reachable, the database is exposed. Fix
 `listen_addresses` in `postgresql.conf` before using the system** - see
@@ -155,7 +179,7 @@ Expected output:
 | `ERR_CERT_AUTHORITY_INVALID`         | The certificate is not trusted on the phone        | Install and trust `wholesale-manager.crt` on the phone |
 | "Cannot reach the server" in the app | The API service is stopped                         | `Get-Service WholesaleManager` then `Start-Service`    |
 | App works but shows "Offline"         | The service worker is serving a stale shell        | Reload once while online; the banner clears            |
-| Port 5432 reachable from the LAN     | `postgresql.conf` still listens on all interfaces  | Set `listen_addresses = 'localhost'` and restart       |
+| Port 5432 reachable from the LAN     | The database listens on all interfaces              | Set `listen_addresses = '127.0.0.1'` and restart the database service |
 | Login returns "Too many sign-in attempts" | The rate limiter tripped after 20 failures    | Wait 15 minutes, or restart the service                 |
 
 ## 10. What does not need the internet

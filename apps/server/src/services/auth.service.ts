@@ -146,3 +146,18 @@ export function sessionCookieOptions() {
     path: '/',
   };
 }
+
+/**
+ * Options used when clearing the session cookie.
+ *
+ * A browser only removes a cookie when the clearing attributes match the ones
+ * used when it was set, so the same flags are repeated here (without `maxAge`).
+ */
+export function clearSessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: env.COOKIE_SECURE,
+    path: '/',
+  };
+}

@@ -71,9 +71,9 @@ wholesale-manager/
 │  ├─ validation/   Zod schemas shared by client and server
 │  └─ constants/    Roles, navigation model, units, defaults
 ├─ installer/
-│  ├─ windows/      Service and database setup scripts
-│  ├─ network/      LAN discovery, firewall rules, connectivity test
-│  └─ certificates/ Local TLS certificate generation
+│  ├─ payload/      The offline installer (install, update, backup, restore,
+│  │                uninstall, check) and its shared helpers
+│  └─ build/        The builder that assembles the offline bundle
 └─ docs/            architecture, installation, database, network setup
 ```
 
@@ -137,8 +137,20 @@ Workspace-scoped commands:
 bun run --cwd apps/server dev
 bun run --cwd apps/web build
 bun run --cwd apps/web icons     # regenerate the PWA icon set
-bun run --cwd apps/desktop build # build the Tauri installers
+bun run --cwd apps/desktop build # build the Tauri desktop application
+
+# Build the offline Windows installer bundle (needs internet once)
+bun run installer:build
+
+# Check the installer scripts and their helpers
+bun run installer:validate
+bun run installer:test
 ```
+
+The last command writes `dist/installer`, which is the folder that is copied
+to the shop computer. It contains Node.js, PostgreSQL, NSSM, the compiled
+application and the installer scripts, so the installation needs no internet
+connection. See [docs/installation.md](docs/installation.md).
 
 ---
 

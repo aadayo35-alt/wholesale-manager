@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
+import { ActiveToggle } from '@/components/data/ActiveToggle';
 import { DataListPage, type Column } from '@/components/data/DataListPage';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -92,14 +93,22 @@ export function ProductsPage() {
       header: '',
       render: (product) =>
         canEdit ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<Pencil className="h-3.5 w-3.5" />}
-            onClick={() => openEdit(product)}
-          >
-            Edit
-          </Button>
+          <div className="flex items-center justify-end gap-1">
+            <ActiveToggle
+              record={product}
+              queryKeys={[['products'], ['inventory']]}
+              path={`/products/${product.id}`}
+              canEdit={canEdit}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<Pencil className="h-3.5 w-3.5" />}
+              onClick={() => openEdit(product)}
+            >
+              Edit
+            </Button>
+          </div>
         ) : null,
       className: 'text-right',
     },

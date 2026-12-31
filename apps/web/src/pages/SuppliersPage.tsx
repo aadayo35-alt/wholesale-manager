@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
+import { ActiveToggle } from '@/components/data/ActiveToggle';
 import { DataListPage, type Column } from '@/components/data/DataListPage';
 import { Button } from '@/components/ui/Button';
 import { PartyForm } from '@/components/forms/PartyForm';
@@ -70,14 +71,22 @@ export function SuppliersPage() {
       header: '',
       render: (supplier) =>
         canEdit ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<Pencil className="h-3.5 w-3.5" />}
-            onClick={() => openEdit(supplier)}
-          >
-            Edit
-          </Button>
+          <div className="flex items-center justify-end gap-1">
+            <ActiveToggle
+              record={supplier}
+              queryKeys={[['suppliers']]}
+              path={`/suppliers/${supplier.id}`}
+              canEdit={canEdit}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<Pencil className="h-3.5 w-3.5" />}
+              onClick={() => openEdit(supplier)}
+            >
+              Edit
+            </Button>
+          </div>
         ) : null,
       className: 'text-right',
     },

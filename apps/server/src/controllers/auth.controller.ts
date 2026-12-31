@@ -29,7 +29,7 @@ export async function logout(req: Request, res: Response): Promise<void> {
   if (req.auth) {
     await authService.logout(req.auth.sessionId);
   }
-  res.clearCookie(AUTH_COOKIE_NAME, { path: '/' });
+  res.clearCookie(AUTH_COOKIE_NAME, authService.clearSessionCookieOptions());
   res.json({ data: { success: true } });
 }
 
@@ -51,7 +51,7 @@ export async function changePassword(req: Request, res: Response): Promise<void>
     newPassword: string;
   };
   await authService.changePassword(req.auth.userId, currentPassword, newPassword);
-  res.clearCookie(AUTH_COOKIE_NAME, { path: '/' });
+  res.clearCookie(AUTH_COOKIE_NAME, authService.clearSessionCookieOptions());
   res.json({ data: { success: true } });
 }
 

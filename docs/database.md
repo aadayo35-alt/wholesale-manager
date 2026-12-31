@@ -21,14 +21,20 @@ PostgreSQL was chosen because:
 
 ## 2. Installation on Windows
 
-1. Download PostgreSQL 15 or 16 from
-   <https://www.postgresql.org/download/windows/>.
-2. Run the installer:
-   - Superuser: `postgres`
-   - Password: a strong password (the setup script asks for it interactively)
-   - Port: `5432`
-   - Locale: `English, United States`
-3. **Do not** install pgAdmin unless you want it - the API does not need it.
+**With the offline installer (the normal case):** nothing has to be downloaded
+and nothing has to be installed by hand. PostgreSQL is bundled with the
+installer, unpacked into `C:\Program Files\WholesaleManager\runtime\postgresql`
+and registered as the service `WholesaleManagerDB`.
+
+**When installing from the source code:** install PostgreSQL 15 or 16 from
+<https://www.postgresql.org/download/windows/> and run the installer with:
+
+- Superuser: `postgres`
+- Password: a strong password (the setup script asks for it interactively)
+- Port: `5432`
+- Locale: `English, United States`
+
+Do not install pgAdmin unless you want it - the API does not need it.
 
 ## 3. Security hardening (important)
 
@@ -63,16 +69,20 @@ Test-NetConnection -ComputerName 192.168.1.10 -Port 5432
 
 > `TcpTestSucceeded : False` is the expected and correct result.
 
-The `installer/network/configure-firewall.ps1` script adds a Windows Firewall
-block rule for port 5432 as a second layer of protection.
+The offline installer adds a Windows Firewall block rule for port 5432 as a
+second layer of protection.
 
 ## 4. Creating the application database
 
-Use the provided script - it is idempotent:
+**With the offline installer** the database, the role, the schema and the
+owner account are created by `Install.cmd`. Nothing has to be done by hand.
+
+**When installing from the source code**, use the helper of the installer - it
+is idempotent:
 
 ```powershell
-cd installer\windows
-.\setup-database.ps1 -DbPassword "YOUR-APP-PASSWORD"
+cd installer\payload
+.\Install.ps1
 ```
 
 It creates:
@@ -204,15 +214,19 @@ Start-Service WholesaleManager
 ```
 
 ## 8. Multi-customer installations
-Each customer gets its **own database**:
+
+Each shop gets **its own installation** with its own database, its own
+certificate and its own service. A second shop on the same computer is
+installed into its own folders and is reached on its own port:
 
 ```powershell
-.\setup-database.ps1 -DbName "wholesale_shop_two" -DbPassword "..." -DbUser "wholesale_two"
+.\payload\Install.ps1 -InstallDir 'C:\Program Files\WholesaleManager Shop 2' `
+    -DataDir 'C:\ProgramData\WholesaleManager Shop 2' `
+    -Port 3001 -ShopName 'Al Madina Traders'
 ```
 
-Then point that installation's `.env` at the new database. No schema changes
-are needed - the schema is identical for every installation, only the seed data
-differs.
+No schema changes are needed - the schema is identical for every installation,
+only the seed data differs.
 
 ## 9. The test database
 

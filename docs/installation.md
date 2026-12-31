@@ -5,9 +5,173 @@ makes it reachable from every phone on the shop Wi-Fi.
 
 The target machine is the one that holds the database and runs the server.
 
+There are two ways to install:
+
+| Method                              | Internet needed | Best for                                   |
+| ----------------------------------- | ---------------- | ------------------------------------------ |
+| **One-click offline installer**     | No               | A shop computer with no internet connection |
+| Installation from the source code   | Yes              | Developers and custom setups               |
+
+The offline installer is the normal way to install the application. It ships
+Node.js, PostgreSQL, NSSM and the application itself, so the shop computer
+needs nothing but Windows.
+
 ---
 
-## 1. Prerequisites
+## 1. What the installer creates
+
+| Location                                     | Contents                                     |
+| -------------------------------------------- | -------------------------------------------- |
+| `C:\Program Files\WholesaleManager\app`       | The compiled API and the web application     |
+| `C:\Program Files\WholesaleManager\runtime`   | Node.js, PostgreSQL and NSSM                 |
+| `C:\ProgramData\WholesaleManager\postgres`    | The database cluster (loopback only)         |
+| `C:\ProgramData\WholesaleManager\certificates`| The HTTPS certificate and its key            |
+| `C:\ProgramData\WholesaleManager\backups`     | The database backups                         |
+| `C:\ProgramData\WholesaleManager\logs`        | The service and installer logs               |
+
+Two Windows services are registered:
+
+| Service                    | Runs                                    |
+| -------------------------- | --------------------------------------- |
+| `WholesaleManagerDB`       | The private PostgreSQL database          |
+| `WholesaleManagerServer`   | The API and the web application         |
+
+The database listens on `127.0.0.1` only. It is never reachable from a phone
+or from another computer, and a firewall rule blocks the port from the
+network as a second line of defence.
+
+---
+
+## 2. Installing from the offline bundle
+
+### 2.1 Build the bundle (on a machine with internet)
+
+```bash
+bun install
+bun run build
+bun run installer:build
+```
+
+The result is the folder `dist/installer`. It contains everything the shop
+computer needs and it is built once, on any machine with internet access:
+
+```text
+dist/installer/
+  Install.cmd  Update.cmd  Backup.cmd  Restore.cmd  Uninstall.cmd  Check.cmd
+  payload/
+    Install.ps1 Update.ps1 Backup.ps1 Restore.ps1 Uninstall.ps1 Check.ps1
+    Elevate.ps1
+    lib/Common.ps1 lib/Certificate.ps1 lib/Firewall.ps1
+    manifest.json
+    data/
+      node.zip postgresql.zip nssm.zip schema-engine.exe
+      app/  (the compiled application and its dependencies)
+```
+
+Copy this folder to the shop computer, for example on a USB stick.
+
+### 2.2 Install (on the shop computer)
+
+1. Open the folder and double click **`Install.cmd`**.
+2. Windows asks for administrator rights. Accept.
+3. The installer unpacks the runtime and the application, creates the local
+   database, applies the migrations, creates the owner account, issues the
+   HTTPS certificate, configures the firewall and starts the application.
+4. At the end the installer prints the address of the application and the
+   e-mail address of the owner account.
+
+The installer is **idempotent**. Running it again over an existing
+installation keeps the database, the backups, the certificate and every
+secret. The password of the owner account is only set on the first run.
+
+### 2.3 Options
+
+`Install.cmd` forwards its arguments to `Install.ps1`:
+
+| Option                | Meaning                                              |
+| --------------------- | ---------------------------------------------------- |
+| `-Port 3000`          | The port of the API (kept from the old installation) |
+| `-AdminEmail ...`     | The e-mail address of the owner account              |
+| `-AdminPassword ...`  | The password of the owner account                    |
+| `-AdminName ...`      | The name of the owner                                |
+| `-ShopName ...`       | The name of the shop                                 |
+| `-SkipHttps`          | Plain HTTP instead of HTTPS                          |
+| `-SkipFirewall`       | Do not change the firewall rules                     |
+
+Example:
+
+```powershell
+.\payload\Install.ps1 -AdminEmail owner@shop.local -AdminPassword 'a-good-password' -ShopName 'Al Madina Traders'
+```
+
+---
+
+## 3. Using the application
+
+- **On the shop computer**: double click the *Wholesale Manager* shortcut on
+  the desktop. It opens the local address of the application in the default
+  browser, where it can be installed as an app.
+- **On the phones**: open the address of the shop computer on the shop Wi-Fi
+  (see [network-setup.md](network-setup.md)) and add it to the home screen.
+
+---
+
+## 4. Daily operations
+
+All the command files sit next to each other in the folder of the bundle.
+
+| Command            | What it does                                                     |
+| ------------------ | ---------------------------------------------------------------- |
+| `Backup.cmd`       | Creates a backup of the database and the configuration file      |
+| `Restore.cmd`      | Restores a backup (a safety backup is created first)             |
+| `Update.cmd`       | Installs a new version of the application, keeping all data      |
+| `Uninstall.cmd`    | Removes the application, keeps the data by default               |
+| `Check.cmd`        | Checks the health of the installation, changes nothing            |
+
+### Checking the installation
+
+`Check.cmd` asks the API for its health, asks the public shop configuration
+over the network address and tests that the database port is **not** reachable
+from the network. It needs no administrator rights and changes nothing, so it
+can be run at any time when the phones cannot reach the application.
+
+### Backups
+
+A backup is a `pg_dumpall` dump plus a copy of the `.env` file, written to
+`C:\ProgramData\WholesaleManager\backups`. The folder is never touched by an
+update, and the fourteen newest backups are kept.
+
+The backups are only useful if they are copied off the machine. Copy the
+folder to a USB stick or to a network share regularly.
+
+### Updates
+
+`Update.cmd` replaces the application folder and applies the pending
+database migrations. The database, the configuration and the backups are
+never touched. A backup is created before anything changes, and the previous
+version of the application is kept until the new one answers the health
+check. If the update fails, the previous version is put back automatically.
+
+### Uninstalling
+
+`Uninstall.cmd` removes the services, the shortcuts, the firewall rules and
+the application files. The data folder with the database, the certificate and
+the backups is kept, so a reinstall finds the data again. The data is only
+deleted when it is asked for explicitly:
+
+```powershell
+.\payload\Uninstall.ps1 -RemoveBackups      # only the backups
+.\payload\Uninstall.ps1 -RemoveData         # everything, with the certificate
+.\payload\Uninstall.ps1 -RemoveServiceAccount
+```
+
+---
+
+## 5. Installation from the source code
+
+Use this method when you build the application yourself.
+
+### 5.1 Prerequisites
 
 | Requirement       | Version                    | Notes                                  |
 | ----------------- | -------------------------- | -------------------------------------- |
@@ -18,9 +182,7 @@ The target machine is the one that holds the database and runs the server.
 | Rust (Tauri only) | 1.77+                      | Only needed to build the desktop app   |
 | Visual C++ tools  | 2022 build tools           | Only needed to build the desktop app   |
 
----
-
-## 2. Get the code
+### 5.2 Get the code
 
 ```powershell
 git clone <repository-url> C:\WholesaleManager
@@ -28,9 +190,7 @@ cd C:\WholesaleManager
 bun install
 ```
 
----
-
-## 3. Configure the environment
+### 5.3 Configure the environment
 
 ```powershell
 copy .env.example .env
@@ -56,206 +216,49 @@ Notes:
 
 - `HOST=0.0.0.0` makes the server listen on every network interface so phones
   can reach it. The database stays on `127.0.0.1`.
-- `COOKIE_SECURE=true` is required once HTTPS is enabled (step 7).
+- `COOKIE_SECURE=true` is required once HTTPS is enabled.
 - Never commit `.env`. It is already in `.gitignore`.
 
----
-
-## 4. Create the database
-
-Install PostgreSQL first. During the installer:
-
-- keep the default superuser name `postgres`,
-- set a strong superuser password,
-- keep the default port `5432`,
-- **unselect "OpenSSL SSL connection method" is fine**, but set the server to
-  listen only on localhost (see `docs/database.md`).
-
-Then run:
+### 5.4 Database and migrations
 
 ```powershell
-cd installer\windows
-.\setup-database.ps1 -DbPassword "YOUR-DB-PASSWORD"
+bun run db:generate
+bun run db:migrate
+bun run db:seed
 ```
 
-The script is idempotent. It creates the `wholesale` role and the
-`wholesale_manager` database, applies the Prisma migrations and seeds the shop
-profile plus the owner account.
-
-> The script asks for the PostgreSQL **superuser** password interactively, so it
-> never ends up in the shell history.
-
----
-
-## 5. Build the application
+### 5.5 Build and run
 
 ```powershell
-cd C:\WholesaleManager
 bun run build
+bun run dev
 ```
 
-This builds the shared packages, compiles the API to `apps/server/dist` and
-builds the web bundle to `apps/web/dist`.
+The web application is on `http://localhost:5173`, the API on
+`http://localhost:4000`.
+
+### 5.6 HTTPS and the local network
+
+See [network-setup.md](network-setup.md) for the certificate, the firewall and
+the address the phones use.
 
 ---
 
-## 6. Start the server
+## 6. Troubleshooting
 
-### Option A - run it as a Windows service (recommended)
-
-The service starts automatically with Windows, so the shop computer recovers
-from a power cut without anyone touching it.
-
-1. Install NSSM: <https://nssm.cc/download>
-2. Run an **elevated** PowerShell prompt:
-
-```powershell
-cd C:\WholesaleManager\installer\windows
-.\install-service.ps1 -AppDirectory "C:\WholesaleManager" -Port 3000
-```
-
-3. Verify:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:3000/api/v1/health
-```
-
-### Option B - run it manually (for testing)
-
-```powershell
-cd C:\WholesaleManager\apps\server
-bun run start
-```
+| Problem                              | What to do                                                        |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| The installer stops with an error    | Read `C:\ProgramData\WholesaleManager\logs\installer.log`          |
+| The application does not start       | Read `C:\ProgramData\WholesaleManager\logs\server-stderr.log`      |
+| The database does not start          | Read `C:\ProgramData\WholesaleManager\logs\postgres-stderr.log`    |
+| The phones cannot connect            | The network profile must be "Private", see network-setup.md        |
+| The browser warns about the certificate | The certificate is only trusted on the shop computer; install it on the phones |
 
 ---
 
-## 7. Serve the app over local HTTPS
+## 7. Related documents
 
-Phones need a trusted HTTPS origin to install the PWA and to work offline.
-
-```powershell
-cd C:\WholesaleManager\installer\certificates
-.\generate-certificate.ps1 -Hosts localhost,127.0.0.1,192.168.1.10
-```
-
-Replace `192.168.1.10` with the shop computer's static LAN address.
-
-Then start the server with HTTPS. Add a small HTTPS entry point or set the
-environment variables used by the process:
-
-```powershell
-$env:SSL_KEY_PATH  = "C:\WholesaleManager\installer\certificates\wholesale-manager.key"
-$env:SSL_CERT_PATH = "C:\WholesaleManager\installer\certificates\wholesale-manager.crt"
-```
-
-Install the `.crt` file on each phone (Android: *Install a certificate -> CA
-certificate*; iOS: install the profile, then enable it in *Certificate Trust
-Settings*). See `docs/network-setup.md`.
-
----
-
-## 8. Configure the network
-
-1. Reserve a static IP for the shop computer in the Wi-Fi router
-   (DHCP reservation).
-2. Mark the Windows network profile as **Private**:
-
-```powershell
-Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
-```
-
-3. Apply the firewall rules:
-
-```powershell
-cd C:\WholesaleManager\installer\network
-.\configure-firewall.ps1 -Port 3000
-```
-
-4. Print the address to share with staff:
-
-```powershell
-.\get-lan-address.ps1
-```
-
----
-
-## 9. First sign-in
-
-1. Open `https://192.168.1.10:3000` on the shop computer.
-2. Sign in with the seeded account:
-
-```
-Email:    admin@muzamilwholesale.local
-Password: ChangeMe123!
-```
-
-3. **Change the password immediately** (Settings -> account).
-4. Create staff accounts with the correct roles.
-
----
-
-## 10. Install the app on a phone
-
-1. Open the shop URL in the phone's browser.
-2. Android Chrome: menu -> *Add to Home screen*.
-   iOS Safari: *Share* -> *Add to Home Screen*.
-3. Launch from the home screen icon - it opens in standalone mode and works
-   offline.
-
----
-
-## 11. Verify the installation
-
-Run the connectivity check from a phone or another laptop on the same Wi-Fi:
-
-```powershell
-cd C:\WholesaleManager\installer\network
-.\test-connection.ps1 -ServerAddress 192.168.1.10
-```
-
-It confirms:
-
-- the API health endpoint answers,
-- the shop configuration is readable,
-- **PostgreSQL is NOT reachable from the LAN** (this must fail).
-
----
-
-## 12. Development commands
-
-| Command                      | Description                                    |
-| ---------------------------- | ---------------------------------------------- |
-| `bun install`                | Install all workspace dependencies             |
-| `bun run dev`                | Run API + web app together with hot reload     |
-| `bun run dev:server`         | Run only the API (`apps/server`)               |
-| `bun run dev:web`            | Run only the web app (`apps/web`)              |
-| `bun run build`              | Build everything for production                |
-| `bun run build:shared`       | Build the shared packages only                 |
-| `bun run typecheck`          | Type-check every workspace                     |
-| `bun run db:generate`        | Regenerate the Prisma client                   |
-| `bun run db:migrate`         | Create and apply a new migration (dev)         |
-| `bun run db:deploy`          | Apply pending migrations (production)          |
-| `bun run db:seed`            | Seed the shop profile and owner account        |
-| `bun run db:reset`           | Reset the database and re-apply migrations     |
-
-The web dev server runs on `http://localhost:5173` and proxies `/api` and
-`/socket.io` to the API, so no CORS configuration is needed in development.
-The proxy target is set with `VITE_API_PROXY_TARGET` in `.env`
-(`http://localhost:4000` in this repository, port 3000 in a default
-installation) and is only used by the dev server - a production build always
-calls the API on its own origin.
-
----
-
-## 13. Backups
-
-Back up the database nightly:
-
-```powershell
-& "C:\Program Files\PostgreSQL\16\bin\pg_dump.exe" `
-    -h 127.0.0.1 -U wholesale -d wholesale_manager `
-    -Fc -f "D:\Backups\wholesale_manager_$(Get-Date -Format yyyyMMdd).dump"
-```
-
-Schedule it with Windows Task Scheduler. Restoring is documented in
-`docs/database.md`.
+- [network-setup.md](network-setup.md) - the local network, the certificate
+  and the phones
+- [database.md](database.md) - the database, the backups and the restore
+- [architecture.md](architecture.md) - how the application is put together

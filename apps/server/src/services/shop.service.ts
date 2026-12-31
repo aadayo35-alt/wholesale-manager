@@ -6,10 +6,15 @@
  * them from the API at boot.
  */
 import { prisma } from '../lib/prisma.js';
+import { cached, invalidate } from '../lib/cache.js';
 import { AppError } from '../lib/errors.js';
 import type { BusinessCategory } from '@wholesale/constants';
 import type { PublicShopConfig, ShopProfile } from '@wholesale/types';
 import { APP_NAME } from '@wholesale/constants';
+
+/** How long the shop profile stays cached. Branding changes very rarely. */
+const SHOP_CACHE_TTL_MS = 30_000;
+const SHOP_CACHE_KEY = 'shop:profile';
 
 function toShopProfile(shop: {
   id: string;
@@ -62,6 +67,10 @@ function toShopProfile(shop: {
  * default profile is synthesised so the UI can still render.
  */
 export async function getShopProfile(): Promise<ShopProfile> {
+  return cached(SHOP_CACHE_KEY, SHOP_CACHE_TTL_MS, loadShopProfile);
+}
+
+async function loadShopProfile(): Promise<ShopProfile> {
   const shop = await prisma.shop.findFirst({ orderBy: { createdAt: 'asc' } });
 
   if (!shop) {
@@ -136,6 +145,10 @@ export async function updateShopProfile(input: {
       fiscalYearStartMonth: input.fiscalYearStartMonth,
     },
   });
+
+  // The cached profile is stale now, so it is dropped immediately. The next
+  // read reloads it from the database.
+  invalidate(SHOP_CACHE_KEY);
 
   return toShopProfile(shop);
 }

@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import path from 'node:path';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   // The environment lives in the repository root so that the web app and the
   // API read the same `.env` file.
   const envDir = path.resolve(__dirname, '../..');
@@ -16,11 +16,39 @@ export default defineConfig(({ mode }) => {
 
   return {
     envDir,
+    define: {
+      // React ships a CommonJS entry point that picks the development build
+      // when `process.env.NODE_ENV` is not replaced. Vite replaces the value
+      // in the app code, but the CommonJS modules inside node_modules keep the
+      // condition, so the whole development build of React would end up in
+      // the bundle. Replacing it here removes it.
+      //
+      // Only the production build is touched - the dev server keeps the
+      // development build so React DevTools and the fast refresh work.
+      ...(command === 'build'
+        ? { 'process.env.NODE_ENV': JSON.stringify('production') }
+        : {}),
+    },
+    esbuild: {
+      // Vite turns this on whenever the build is not production. Because we
+      // replace `process.env.NODE_ENV` with "production" the React runtime
+      // resolves to the production files, which do not export `jsxDEV`.
+      // Compiling the app with the dev transform would then call a function
+      // that does not exist, so the JSX transform has to use the production
+      // runtime as well.
+      jsxDev: false,
+    },
     plugins: [
       react(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.svg', 'icons/icon-192.png', 'icons/icon-512.png'],
+        includeAssets: [
+          'favicon.svg',
+          'icons/icon-192.png',
+          'icons/icon-512.png',
+          'icons/icon-192.webp',
+          'icons/icon-512.webp',
+        ],
         manifest: {
           name: 'Wholesale Manager',
           short_name: 'Wholesale Manager',
@@ -32,8 +60,18 @@ export default defineConfig(({ mode }) => {
           start_url: '/',
           scope: '/',
           icons: [
+            // WebP is smaller, PNG is the fallback for browsers that do not
+            // support it yet.
+            { src: '/icons/icon-192.webp', sizes: '192x192', type: 'image/webp' },
             { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+            { src: '/icons/icon-512.webp', sizes: '512x512', type: 'image/webp' },
             { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+            {
+              src: '/icons/icon-512.webp',
+              sizes: '512x512',
+              type: 'image/webp',
+              purpose: 'maskable',
+            },
             {
               src: '/icons/icon-512.png',
               sizes: '512x512',
@@ -46,7 +84,7 @@ export default defineConfig(({ mode }) => {
           // The API must never be served from the cache: financial data has to
           // be read live from the local server.
           navigateFallback: '/index.html',
-          globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+          globPatterns: ['**/*.{js,css,html,svg,png,webp,ico,woff2}'],
           runtimeCaching: [
             {
               urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
@@ -91,6 +129,23 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist',
       sourcemap: false,
       chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          // The third-party libraries change far less often than the app
+          // code. Splitting them into their own chunks means an ordinary
+          // update of the app does not force the browser to download the
+          // framework again, and the browser can keep the cached copy.
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) {
+              return 'react';
+            }
+            if (id.includes('/react-router')) return 'router';
+            if (id.includes('/@tanstack/')) return 'query';
+            return undefined;
+          },
+        },
+      },
     },
   };
 });

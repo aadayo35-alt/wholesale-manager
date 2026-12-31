@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UNITS } from '@wholesale/constants';
 import { apiGetData, apiSendData, ApiError } from '@/lib/apiClient';
+import { patchCachedLists } from '@/lib/optimistic';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Field, FormErrorBanner, SelectInput, TextArea, TextInput } from '@/components/ui/Form';
@@ -101,19 +102,51 @@ export function ProductForm({ open, onClose, product }: ProductFormProps) {
         ? apiSendData<Product>(`/products/${product.id}`, 'PUT', body)
         : apiSendData<Product>('/products', 'POST', body);
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['products'] });
-      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      onClose();
+    // Editing a product only changes its details, so the cached lists are
+    // patched right away. The previous content is restored if the server
+    // rejects the change.
+    onMutate: async () => {
+      if (!product) return undefined;
+
+      const apply = (item: Product): Product =>
+        item.id === product.id
+          ? {
+              ...item,
+              sku: form.sku.trim(),
+              name: form.name.trim(),
+              description: form.description.trim() || null,
+              purchasePrice: Number(form.purchasePrice) || 0,
+              salePrice: Number(form.salePrice) || 0,
+              taxRate: Number(form.taxRate) || 0,
+              reorderLevel: Number(form.reorderLevel) || 0,
+              isActive: form.isActive,
+            }
+          : item;
+
+      const restoreProducts = patchCachedLists<Product>(queryClient, [['products']], apply);
+      const restoreInventory = patchCachedLists<Product>(queryClient, [['inventory']], apply);
+
+      return {
+        restore: () => {
+          restoreProducts();
+          restoreInventory();
+        },
+      };
     },
-    onError: (caught) => {
+    onError: (caught, _variables, context) => {
+      context?.restore();
       if (caught instanceof ApiError) {
         setError(caught.message);
         setFieldErrors(caught.fieldErrors);
       } else {
         setError('The product could not be saved.');
       }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+      void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      onClose();
     },
   });
 

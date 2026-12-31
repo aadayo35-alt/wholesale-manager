@@ -19,7 +19,10 @@
     "db:deploy": "bun run --cwd apps/server db:deploy",
     "db:seed": "bun run --cwd apps/server db:seed",
     "db:reset": "bun run --cwd apps/server db:reset",
-    "test": "bun run --cwd apps/server test"
+    "test": "bun run --cwd apps/server test",
+    "installer:validate": "node installer/build/validate-powershell.mjs",
+    "installer:test": "pwsh -NoProfile -File installer/build/test-common.ps1",
+    "installer:build": "node installer/build/build-offline-bundle.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

@@ -4,6 +4,10 @@
  * The icons are drawn programmatically so the build stays dependency-free and
  * works on an offline machine.
  *
+ * Both PNG and WebP variants are written. PNG is kept because some older
+ * browsers and the Windows installer still expect it, WebP is smaller and is
+ * used by the manifest wherever the browser supports it.
+ *
  * Run with:  bun run --cwd apps/web icons
  */
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -125,7 +129,20 @@ async function main(): Promise<void> {
   await mkdir(iconsDir, { recursive: true });
 
   for (const size of [192, 512]) {
-    await writeFile(path.join(iconsDir, `icon-${size}.png`), renderIcon(size));
+    const png = renderIcon(size);
+    await writeFile(path.join(iconsDir, `icon-${size}.png`), png);
+
+    // The WebP variant is written with `sharp` when it is installed. It is a
+    // build-time tool only - the runtime never needs it, so a machine without
+    // it simply keeps the PNG icons.
+    try {
+      const { default: sharp } = await import('sharp');
+      await sharp(png).webp({ quality: 90, alphaQuality: 100 }).toFile(
+        path.join(iconsDir, `icon-${size}.webp`),
+      );
+    } catch {
+      console.warn(`WebP icon for ${size}px skipped - sharp is not available.`);
+    }
   }
 
   console.log(`PWA icons written to ${iconsDir}`);

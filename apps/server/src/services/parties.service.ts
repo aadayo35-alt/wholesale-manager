@@ -15,16 +15,35 @@ async function nextCode(prefix: string): Promise<string> {
   return `${prefix}${String(lastSequence + 1).padStart(4, '0')}`;
 }
 
-export async function listCustomers(): Promise<Customer[]> {
-  const customers = await prisma.customer.findMany({
-    orderBy: { name: 'asc' },
-    include: {
-      sales: { select: { total: true, paidAmount: true, balance: true } },
-    },
+/**
+ * Sums the outstanding balances of all sales per customer.
+ *
+ * A grouped aggregate is used instead of loading every sale row for every
+ * customer, so the number of rows transferred stays proportional to the
+ * number of customers rather than to the number of invoices.
+ */
+async function outstandingByCustomer(): Promise<Map<string, number>> {
+  const grouped = await prisma.sale.groupBy({
+    by: ['customerId'],
+    _sum: { balance: true },
   });
 
+  const balances = new Map<string, number>();
+  for (const row of grouped) {
+    if (!row.customerId) continue;
+    balances.set(row.customerId, Number(row._sum.balance ?? 0));
+  }
+  return balances;
+}
+
+export async function listCustomers(): Promise<Customer[]> {
+  const [customers, outstandingByCustomerId] = await Promise.all([
+    prisma.customer.findMany({ orderBy: { name: 'asc' } }),
+    outstandingByCustomer(),
+  ]);
+
   return customers.map((customer) => {
-    const outstanding = customer.sales.reduce((sum, sale) => sum + Number(sale.balance), 0);
+    const outstanding = outstandingByCustomerId.get(customer.id) ?? 0;
     return {
       id: customer.id,
       code: customer.code,
@@ -81,16 +100,32 @@ async function nextSupplierCode(prefix: string): Promise<string> {
   return `${prefix}${String(lastSequence + 1).padStart(4, '0')}`;
 }
 
-export async function listSuppliers(): Promise<Supplier[]> {
-  const suppliers = await prisma.supplier.findMany({
-    orderBy: { name: 'asc' },
-    include: {
-      purchases: { select: { total: true, paidAmount: true, balance: true } },
-    },
+/**
+ * Sums the outstanding balances of all purchases per supplier using a grouped
+ * aggregate instead of loading every purchase row for every supplier.
+ */
+async function outstandingBySupplier(): Promise<Map<string, number>> {
+  const grouped = await prisma.purchase.groupBy({
+    by: ['supplierId'],
+    _sum: { balance: true },
   });
 
+  const balances = new Map<string, number>();
+  for (const row of grouped) {
+    if (!row.supplierId) continue;
+    balances.set(row.supplierId, Number(row._sum.balance ?? 0));
+  }
+  return balances;
+}
+
+export async function listSuppliers(): Promise<Supplier[]> {
+  const [suppliers, outstandingBySupplierId] = await Promise.all([
+    prisma.supplier.findMany({ orderBy: { name: 'asc' } }),
+    outstandingBySupplier(),
+  ]);
+
   return suppliers.map((supplier) => {
-    const outstanding = supplier.purchases.reduce((sum, purchase) => sum + Number(purchase.balance), 0);
+    const outstanding = outstandingBySupplierId.get(supplier.id) ?? 0;
     return {
       id: supplier.id,
       code: supplier.code,
@@ -179,13 +214,14 @@ export async function updateCustomer(
  * intact. A customer without any transaction is removed outright.
  */
 export async function deactivateCustomer(id: string): Promise<void> {
-  const customer = await prisma.customer.findUnique({
-    where: { id },
-    include: { sales: { select: { id: true } }, payments: { select: { id: true } } },
-  });
+  const [customer, saleCount, paymentCount] = await Promise.all([
+    prisma.customer.findUnique({ where: { id }, select: { id: true } }),
+    prisma.sale.count({ where: { customerId: id } }),
+    prisma.payment.count({ where: { customerId: id } }),
+  ]);
   if (!customer) throw AppError.notFound('Customer not found');
 
-  if (customer.sales.length === 0 && customer.payments.length === 0) {
+  if (saleCount === 0 && paymentCount === 0) {
     await prisma.customer.delete({ where: { id } });
     return;
   }
@@ -194,13 +230,12 @@ export async function deactivateCustomer(id: string): Promise<void> {
 }
 
 async function customerBalance(id: string): Promise<number> {
-  const customer = await prisma.customer.findUnique({
-    where: { id },
-    include: { sales: { select: { balance: true } } },
-  });
+  const [customer, grouped] = await Promise.all([
+    prisma.customer.findUnique({ where: { id }, select: { openingBalance: true } }),
+    prisma.sale.aggregate({ where: { customerId: id }, _sum: { balance: true } }),
+  ]);
   if (!customer) return 0;
-  const outstanding = customer.sales.reduce((sum, sale) => sum + Number(sale.balance), 0);
-  return Number(customer.openingBalance) + outstanding;
+  return Number(customer.openingBalance) + Number(grouped._sum.balance ?? 0);
 }
 
 /** Updates the editable fields of a supplier. */
@@ -236,13 +271,14 @@ export async function updateSupplier(
 
 /** Deactivates a supplier that still has transactions, removes an unused one. */
 export async function deactivateSupplier(id: string): Promise<void> {
-  const supplier = await prisma.supplier.findUnique({
-    where: { id },
-    include: { purchases: { select: { id: true } }, payments: { select: { id: true } } },
-  });
+  const [supplier, purchaseCount, paymentCount] = await Promise.all([
+    prisma.supplier.findUnique({ where: { id }, select: { id: true } }),
+    prisma.purchase.count({ where: { supplierId: id } }),
+    prisma.payment.count({ where: { supplierId: id } }),
+  ]);
   if (!supplier) throw AppError.notFound('Supplier not found');
 
-  if (supplier.purchases.length === 0 && supplier.payments.length === 0) {
+  if (purchaseCount === 0 && paymentCount === 0) {
     await prisma.supplier.delete({ where: { id } });
     return;
   }
@@ -251,11 +287,10 @@ export async function deactivateSupplier(id: string): Promise<void> {
 }
 
 async function supplierBalance(id: string): Promise<number> {
-  const supplier = await prisma.supplier.findUnique({
-    where: { id },
-    include: { purchases: { select: { balance: true } } },
-  });
+  const [supplier, grouped] = await Promise.all([
+    prisma.supplier.findUnique({ where: { id }, select: { openingBalance: true } }),
+    prisma.purchase.aggregate({ where: { supplierId: id }, _sum: { balance: true } }),
+  ]);
   if (!supplier) return 0;
-  const outstanding = supplier.purchases.reduce((sum, purchase) => sum + Number(purchase.balance), 0);
-  return Number(supplier.openingBalance) + outstanding;
+  return Number(supplier.openingBalance) + Number(grouped._sum.balance ?? 0);
 }

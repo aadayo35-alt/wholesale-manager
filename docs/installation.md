@@ -286,6 +286,9 @@ the address the phones use.
 | The database does not start          | Read `C:\ProgramData\WholesaleManager\logs\postgres-stderr.log`    |
 | The phones cannot connect            | The network profile must be "Private", see network-setup.md        |
 | The browser warns about the certificate | The certificate is only trusted on the shop computer; install it on the phones |
+| `bun run db:deploy` fails            | Check that the `.env` of the repository root exists and has a `DATABASE_URL` |
+| "Environment variable not found: DATABASE_URL" | The `.env` is missing or empty. Copy `.env.example` to `.env` in the repository root and set `DATABASE_URL` |
+| "Can't reach database server"        | PostgreSQL is not running, or the port in `DATABASE_URL` is wrong   |
 
 ---
 

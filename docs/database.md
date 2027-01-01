@@ -230,6 +230,20 @@ bun run db:generate
 Migrations are applied automatically by the setup script and should be applied
 by the deployment process before the service starts.
 
+### Where the environment comes from
+
+The Prisma CLI reads its environment from the `.env` next to the schema, and
+the schema lives in `apps/server/prisma`, while the environment of the project
+lives in the `.env` of the repository root. The `db:` scripts therefore go
+through `apps/server/scripts/prisma-cli.mjs`, which loads the root `.env`
+first and then starts the CLI. A `DATABASE_URL` that is already set in the
+environment always wins, so a single command can point at another database:
+
+```powershell
+# Apply the migrations to another database
+$env:DATABASE_URL="postgresql://..."; bun run db:deploy
+```
+
 ### Before applying a migration
 
 Take a backup first, so the data can be brought back if the migration goes

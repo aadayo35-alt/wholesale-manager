@@ -2,24 +2,36 @@
  * Payments page.
  *
  * Lists the money received from customers and the money paid to suppliers.
+ *
+ * A payment that is not applied to an invoice is an advance on the account. It
+ * can be applied later, and a payment can be undone - the money is given back
+ * and the invoices open again, but the payment itself stays in the book.
  */
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
-import { apiGetData } from '@/lib/apiClient';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, RotateCcw, Undo2 } from 'lucide-react';
+import { apiGetData, apiSendData, ApiError } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { DataListPage, type Column } from '@/components/lists/DataListPage';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { PaymentForm } from '@/components/forms/PaymentForm';
+import { AllocationForm } from '@/components/forms/AllocationForm';
+import { Modal } from '@/components/ui/Modal';
+import { Field, FormErrorBanner, TextArea } from '@/components/ui/Form';
 import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { Paginated, Payment } from '@wholesale/types';
 
 export function PaymentsPage() {
   const { shop } = useAuth();
+  const { user } = useAuth();
   const [search, setSearch] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [direction, setDirection] = useState<'RECEIVE' | 'PAY'>('RECEIVE');
+  const [allocationTarget, setAllocationTarget] = useState<Payment | null>(null);
+  const [reverseTarget, setReverseTarget] = useState<Payment | null>(null);
+
+  const canReverse = user?.role === 'OWNER' || user?.role === 'MANAGER';
 
   const query = useQuery({
     queryKey: ['payments', search],
@@ -73,12 +85,70 @@ export function PaymentsPage() {
       ),
     },
     {
+      key: 'applied',
+      header: 'Applied',
+      render: (payment) => {
+        if (payment.reversedAt) {
+          return <Badge tone="danger">Reversed</Badge>;
+        }
+        if (payment.unallocatedAmount > 0) {
+          return (
+            <div className="min-w-0">
+              <p className="truncate text-xs text-slate-500">
+                {formatCurrency(payment.allocatedAmount, shop?.currency)} of{' '}
+                {formatCurrency(payment.amount, shop?.currency)}
+              </p>
+              <p className="truncate text-xs font-medium text-amber-600">
+                {formatCurrency(payment.unallocatedAmount, shop?.currency)} advance
+              </p>
+            </div>
+          );
+        }
+        return (
+          <span className="text-xs text-slate-500">
+            {formatCurrency(payment.allocatedAmount, shop?.currency)} applied
+          </span>
+        );
+      },
+    },
+    {
       key: 'amount',
       header: 'Amount',
       render: (payment) => (
         <span className="font-semibold text-navy-900">
           {formatCurrency(payment.amount, shop?.currency)}
         </span>
+      ),
+      className: 'text-right',
+    },
+    {
+      key: 'actions',
+      header: '',
+      render: (payment) => (
+        <div className="flex justify-end gap-1">
+          {!payment.reversedAt && payment.unallocatedAmount > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<Undo2 className="h-3.5 w-3.5" />}
+              onClick={() => setAllocationTarget(payment)}
+              id={`payment-apply-${payment.id}`}
+            >
+              Apply
+            </Button>
+          ) : null}
+          {canReverse && !payment.reversedAt ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+              onClick={() => setReverseTarget(payment)}
+              id={`payment-reverse-${payment.id}`}
+            >
+              Reverse
+            </Button>
+          ) : null}
+        </div>
       ),
       className: 'text-right',
     },
@@ -130,6 +200,11 @@ export function PaymentsPage() {
                 {payment.customerName ?? payment.supplierName ?? '-'} ·{' '}
                 {formatDateTime(payment.paidAt)}
               </p>
+              {!payment.reversedAt && payment.unallocatedAmount > 0 ? (
+                <p className="truncate text-xs font-medium text-amber-600">
+                  {formatCurrency(payment.unallocatedAmount, shop?.currency)} advance
+                </p>
+              ) : null}
             </div>
             <div className="shrink-0 text-right">
               <p className="text-sm font-semibold text-navy-900">
@@ -144,6 +219,110 @@ export function PaymentsPage() {
       />
 
       <PaymentForm open={formOpen} onClose={() => setFormOpen(false)} initialDirection={direction} />
+
+      <AllocationForm
+        open={allocationTarget !== null}
+        onClose={() => setAllocationTarget(null)}
+        payment={allocationTarget}
+      />
+
+      <ReversePaymentForm
+        open={reverseTarget !== null}
+        onClose={() => setReverseTarget(null)}
+        payment={reverseTarget}
+      />
     </div>
+  );
+}
+
+/**
+ * Confirms the reversal of a payment.
+ *
+ * Nothing is deleted: the payment stays in the book, only the money it
+ * settled is given back, so the invoices it paid for open again.
+ */
+function ReversePaymentForm({
+  open,
+  onClose,
+  payment,
+}: {
+  open: boolean;
+  onClose: () => void;
+  payment: Payment | null;
+}) {
+  const queryClient = useQueryClient();
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      return apiSendData(`/payments/${payment!.id}`, 'DELETE', {
+        reason: reason.trim() || null,
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['payments'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['purchases'] });
+      void queryClient.invalidateQueries({ queryKey: ['customers'] });
+      void queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      setReason('');
+      onClose();
+    },
+    onError: (caught) => {
+      if (caught instanceof ApiError) {
+        setError(caught.message);
+      } else {
+        setError('The payment could not be reversed.');
+      }
+    },
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Reverse the payment"
+      description={
+        payment
+          ? `${payment.number} stays in the book, but the money it settled is given back.`
+          : undefined
+      }
+      size="sm"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Keep it
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              setError(null);
+              mutation.mutate();
+            }}
+            loading={mutation.isPending}
+            id="reverse-payment-confirm"
+          >
+            Reverse payment
+          </Button>
+        </>
+      }
+    >
+      <FormErrorBanner message={error} />
+
+      <Field
+        label="Reason"
+        htmlFor="reverse-payment-reason"
+        hint="The reason is kept with the reversed payment."
+      >
+        <TextArea
+          id="reverse-payment-reason"
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="Optional reason"
+        />
+      </Field>
+    </Modal>
   );
 }

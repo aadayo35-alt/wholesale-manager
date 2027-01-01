@@ -62,14 +62,32 @@ function check(name, ok, extra = '') {
   // ---------- Sales row Pay/Return ----------
   await p.goto(`${BASE}/sales`, { waitUntil: 'networkidle0' });
   await new Promise((r) => setTimeout(r, 1500));
+  // The newest invoice may already be settled, so the first row that still
+  // has money owed on it is used.
   const saleRow = await p.$$eval('tbody tr', (rows) => {
-    const r = rows[0];
-    return { text: r.innerText.replace(/\s+/g, ' '), buttons: [...r.querySelectorAll('button')].map((x) => x.innerText.trim()) };
+    const r = rows.find((row) =>
+      [...row.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Pay'),
+    );
+    const target = r ?? rows[0];
+    return { text: target.innerText.replace(/\s+/g, ' '), buttons: [...target.querySelectorAll('button')].map((x) => x.innerText.trim()) };
   });
   check('sales row has actions', saleRow.buttons.includes('Pay') && saleRow.buttons.includes('Return'), saleRow.buttons.join(','));
 
   const invoiceNo = (saleRow.text.match(/INV-[\w-]+/) || saleRow.text.match(/\b[A-Z]{2,}-\d+\b/) || [])[0];
-  if (await clickText('Pay', 'tbody tr:first-child button')) {
+  const clickInFirstPayableRow = async (label) => {
+    const clicked = await p.evaluate((lbl) => {
+      const row = [...document.querySelectorAll('tbody tr')].find((r) =>
+        [...r.querySelectorAll('button')].some((b) => b.innerText.trim() === lbl),
+      );
+      const btn = row && [...row.querySelectorAll('button')].find((b) => b.innerText.trim() === lbl);
+      if (!btn) return false;
+      btn.click();
+      return true;
+    }, label);
+    if (clicked) await new Promise((r) => setTimeout(r, 1400));
+    return clicked;
+  };
+  if (await clickInFirstPayableRow('Pay')) {
     const t = await body();
     check('sales Pay prefills the selected invoice', !!invoiceNo && t.includes(invoiceNo), `invoice=${invoiceNo}`);
     await closeModal();

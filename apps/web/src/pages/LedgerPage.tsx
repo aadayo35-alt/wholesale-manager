@@ -15,8 +15,9 @@ import { Badge } from '@/components/ui/Badge';
 import { Field, SelectInput, TextInput } from '@/components/ui/Form';
 import { EmptyState, ErrorState } from '@/components/ui/States';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { LEDGER_ENTRY_TYPES } from '@wholesale/constants';
 import { formatCurrency, formatDate } from '@/lib/format';
-import type { Customer, PartyLedger, Supplier } from '@wholesale/types';
+import type { Customer, LedgerEntryType, PartyLedger, Supplier } from '@wholesale/types';
 import { messageOfError } from '@/lib/errorMessage';
 
 type PartyType = 'CUSTOMER' | 'SUPPLIER';
@@ -27,6 +28,7 @@ export function LedgerPage() {
   const [partyId, setPartyId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [entryType, setEntryType] = useState<LedgerEntryType | ''>('');
 
   const customersQuery = useQuery({
     queryKey: ['customers'],
@@ -43,7 +45,7 @@ export function LedgerPage() {
   const parties = partyType === 'CUSTOMER' ? customersQuery.data : suppliersQuery.data;
 
   const ledgerQuery = useQuery({
-    queryKey: ['ledger', partyType, partyId, from, to],
+    queryKey: ['ledger', partyType, partyId, from, to, entryType],
     queryFn: () =>
       apiGetData<PartyLedger>(
         partyType === 'CUSTOMER' ? '/ledger/customer' : '/ledger/supplier',
@@ -51,6 +53,7 @@ export function LedgerPage() {
           partyId,
           from: from || undefined,
           to: to || undefined,
+          entryType: entryType || undefined,
         },
       ),
     enabled: Boolean(partyId),
@@ -93,7 +96,7 @@ export function LedgerPage() {
           }
         />
         <CardBody>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-5">
             <Field label="Party type" htmlFor="ledger-type">
               <SelectInput
                 id="ledger-type"
@@ -136,6 +139,21 @@ export function LedgerPage() {
                 value={to}
                 onChange={(event) => setTo(event.target.value)}
               />
+            </Field>
+
+            <Field label="Entry type" htmlFor="ledger-entry-type">
+              <SelectInput
+                id="ledger-entry-type"
+                value={entryType}
+                onChange={(event) => setEntryType(event.target.value as LedgerEntryType | '')}
+              >
+                <option value="">All entries</option>
+                {LEDGER_ENTRY_TYPES.map((option) => (
+                  <option key={option} value={option}>
+                    {option.replace('_', ' ')}
+                  </option>
+                ))}
+              </SelectInput>
             </Field>
           </div>
         </CardBody>

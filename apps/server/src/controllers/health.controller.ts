@@ -17,6 +17,17 @@ export async function getHealth(_req: Request, res: Response): Promise<void> {
   try {
     await prisma.$queryRaw`SELECT 1`;
     databaseStatus = { status: 'up', latencyMs: Date.now() - startedAt };
+
+    // The name of the database is only reported when it is asked for, so a
+    // normal installation does not tell anything about its own setup. The
+    // browser verification scripts use it to make sure they never write into
+    // the database of the shop.
+    if (env.EXPOSE_DATABASE_NAME) {
+      const rows = await prisma.$queryRawUnsafe<{ name: string }[]>(
+        'SELECT current_database() AS name',
+      );
+      databaseStatus.name = rows[0]?.name ?? '';
+    }
   } catch (error) {
     databaseStatus = {
       status: 'down',

@@ -57,6 +57,10 @@ export interface HealthResponse {
       status: 'up' | 'down';
       latencyMs: number;
       message?: string;
+      /// The name of the database the server is connected to. The browser
+      /// verification scripts use it to make sure they never write into the
+      /// database of the shop.
+      name?: string;
     };
   };
 }

@@ -60,6 +60,10 @@ const envSchema = z.object({
   COOKIE_SECURE: booleanFromEnv.default(false),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ENABLE_SWAGGER: booleanFromEnv.default(false),
+  /// When this is on, the health endpoint tells which database the server is
+  /// connected to. The browser verification scripts use it to make sure they
+  /// never write into the database of the shop.
+  EXPOSE_DATABASE_NAME: booleanFromEnv.default(false),
   SSL_KEY_PATH: z.string().optional(),
   SSL_CERT_PATH: z.string().optional(),
   SEED_ADMIN_EMAIL: z.string().default('admin@muzamilwholesale.local'),

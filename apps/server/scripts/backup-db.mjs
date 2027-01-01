@@ -28,13 +28,34 @@ const target = path.resolve(
 
 const prisma = new PrismaClient();
 
+/**
+ * Writes a list of values as a PostgreSQL array.
+ *
+ * A list column (the categories of the shop) is written as ARRAY[...], so it
+ * can be read back into the column without a cast.
+ */
+function arrayLiteral(values) {
+  const items = values.map((entry) => literal(entry));
+  return `ARRAY[${items.join(', ')}]`;
+}
+
 /** Quotes a value as a SQL literal. */
 function literal(value) {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'number') return String(value);
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (value instanceof Date) return `'${value.toISOString()}'`;
-  if (typeof value === 'object') return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
+  if (Array.isArray(value)) return arrayLiteral(value);
+  // The money columns are decimals. They arrive as objects that print their
+  // value, so they are written as plain numbers - quoting them would make the
+  // line invalid for PostgreSQL.
+  if (typeof value === 'object') {
+    if (typeof value.toString === 'function' && value.toString !== Object.prototype.toString) {
+      const text = value.toString();
+      if (text !== '' && !Number.isNaN(Number(text))) return text;
+    }
+    return `'${JSON.stringify(value).replace(/'/g, "''")}'`;
+  }
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 

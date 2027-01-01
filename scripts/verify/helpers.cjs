@@ -1,19 +1,31 @@
 /**
  * Shared setup for the browser verification scripts.
  *
- * The scripts drive a real Chrome against a running dev server. Two values
- * can be overridden from the environment:
+ * The scripts drive a real Chrome against a running server. The server is
+ * always the isolated one that `run-isolated.mjs` starts, so the checks never
+ * write into the database of the shop. Two values can be overridden from the
+ * environment:
  *
- *  - APP_URL     the address of the web app (default http://localhost:4000)
+ *  - APP_URL     the address of the isolated web app
+ *                (default http://localhost:4100)
  *  - CHROME_PATH the Chrome binary to drive
+ *
+ * Before anything else the script asks the server which database it is
+ * connected to. When that is not the verification database, the script stops
+ * without writing a single row.
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const puppeteer = require('puppeteer-core');
+const { assertIsolatedDatabase } = require('./isolation.cjs');
 
-const BASE = process.env.APP_URL || 'http://localhost:4000';
+const BASE = process.env.APP_URL || 'http://localhost:4100';
+
+// The guard runs before anything else, so a check can never write its test
+// data into the database of the shop.
+assertIsolatedDatabase(BASE);
 
 /** The account that the verification scripts sign in with. */
 const CREDENTIALS = {

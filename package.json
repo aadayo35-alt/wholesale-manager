@@ -25,14 +25,14 @@
     "installer:validate": "node installer/build/validate-powershell.mjs",
     "installer:test": "pwsh -NoProfile -File installer/build/test-common.ps1",
     "installer:build": "node installer/build/build-offline-bundle.mjs",
-    "verify:ui": "node scripts/verify/verify-ui.cjs",
-    "verify:phase2": "node scripts/verify/verify-phase2.cjs",
-    "verify:phase1": "node scripts/verify/verify-phase1.cjs",
-    "verify:phase3": "node scripts/verify/verify-phase3.cjs",
-    "verify:actions": "node scripts/verify/verify-actions.cjs",
-    "verify:pagination": "node scripts/verify/verify-pagination.cjs",
-    "verify:settlement": "node scripts/verify/verify-settlement.cjs",
-    "verify:all": "bun run verify:ui && bun run verify:phase1 && bun run verify:phase2 && bun run verify:phase3 && bun run verify:actions && bun run verify:pagination && bun run verify:settlement"
+    "verify:ui": "node scripts/verify/run-isolated.mjs verify-ui.cjs",
+    "verify:phase2": "node scripts/verify/run-isolated.mjs verify-phase2.cjs",
+    "verify:phase1": "node scripts/verify/run-isolated.mjs verify-phase1.cjs",
+    "verify:phase3": "node scripts/verify/run-isolated.mjs verify-phase3.cjs",
+    "verify:actions": "node scripts/verify/run-isolated.mjs verify-actions.cjs",
+    "verify:pagination": "node scripts/verify/run-isolated.mjs verify-pagination.cjs",
+    "verify:settlement": "node scripts/verify/run-isolated.mjs verify-settlement.cjs",
+    "verify:all": "node scripts/verify/run-isolated.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

@@ -435,7 +435,8 @@ async function setInput(page, selector, value) {
   // They are removed again so the demo data stays clean.
   const { execFileSync } = require('child_process');
   try {
-    execFileSync('bun', ['run', '--cwd', 'apps/server', 'db:cleanup-demo'], {
+    // The cleanup runs against the same isolated database as the check.
+    execFileSync('bun', ['run', '--cwd', 'apps/server', 'db:cleanup-demo', '--execute'], {
       cwd: require('path').resolve(__dirname, '../..'),
       stdio: 'ignore',
     });

@@ -11,9 +11,12 @@ the shop owner before any code is written.
 | Phase 1 | Piece/pack units, weighted average cost, transactional stock, cancellation without deleting | done |
 | Phase 2 | Customer/supplier ledger (khata), payments, invoice allocations, returns, adjustments, financial reports | done |
 | Phase 3A | Automatic daily backup with retention | 3A.1 done, 3A.2 and 3A.3 waiting |
-| Phase 3B | Customer credit limit (server-side check, warning in the app, owner override) and audit log | not started |
-| Phase 3C | Tiered pricing | not started |
-| Later | Schemes, quotation, sales order | not started |
+| Later | Schemes, quotation, sales order, tiered pricing | not started |
+
+The list of modules and the order of the work now come from
+[REQUIREMENTS.md](./REQUIREMENTS.md), the document of the shop. The steps of
+that document (0 to 9) are the plan. The steps below are the notes that belong
+to them.
 
 ### 3A - backup
 
@@ -38,6 +41,11 @@ backup it cannot restore is in place (`apps/server/src/scripts/backup-engine.ts`
 
 Price steps per product (for example a carton is cheaper than a piece). The
 schemes, the quotation and the sales order come after this one.
+
+This step is **pushed to later**: the document of the shop
+([REQUIREMENTS.md](./REQUIREMENTS.md)) comes first, and the accounting of the
+shop is what is needed for the profit to be right. The credit limit and the
+audit log moved to the step about users and the audit log.
 
 ## Ideas for later phases
 

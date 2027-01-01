@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "bun ../../scripts/run-tool.mjs vite bin/vite.js",
+    "build": "bun ../../scripts/run-tool.mjs typescript lib/tsc.js -b && bun ../../scripts/run-tool.mjs vite bin/vite.js build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
-    "icons": "tsx scripts/generate-icons.ts"
+    "typecheck": "bun ../../scripts/run-tool.mjs typescript lib/tsc.js --noEmit",
+    "icons": "bun ../../scripts/run-tool.mjs tsx dist/cli.mjs scripts/generate-icons.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.7",

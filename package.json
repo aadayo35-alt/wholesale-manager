@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "postinstall": "bun run db:generate",
-    "dev": "bun run build:shared && concurrently -n server,web -c blue,green \"bun run dev:server\" \"bun run dev:web\"",
+    "dev": "bun run build:shared && bun scripts/run-tool.mjs concurrently dist/bin/concurrently.js -n server,web -c blue,green \"bun run dev:server\" \"bun run dev:web\"",
     "dev:server": "bun run --cwd apps/server dev",
     "dev:web": "bun run --cwd apps/web dev",
     "build:shared": "bun run --cwd shared/constants build && bun run --cwd shared/types build && bun run --cwd shared/validation build",

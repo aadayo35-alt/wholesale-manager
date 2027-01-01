@@ -245,12 +245,50 @@ export async function syncPayment(tx: Tx, paymentId: string): Promise<void> {
 }
 
 /**
+ * The money a party holds as an advance.
+ *
+ * It is the sum of the payments of the party that are not used on a bill yet.
+ * For a customer it is money the shop has received and has to give back on
+ * the next bill; for a supplier it is money the shop has paid and has to
+ * spend on the next purchase.
+ */
+export async function advanceBalanceOf(
+  tx: Tx,
+  partyType: 'CUSTOMER' | 'SUPPLIER',
+  partyId: string | null,
+): Promise<number> {
+  if (!partyId) return 0;
+
+  const direction = partyType === 'CUSTOMER' ? 'RECEIVE' : 'PAY';
+  const payments = await tx.payment.findMany({
+    where: {
+      direction,
+      reversedAt: null,
+      ...(partyType === 'CUSTOMER' ? { customerId: partyId } : { supplierId: partyId }),
+    },
+    select: { id: true, amount: true },
+  });
+
+  let total = 0;
+  for (const payment of payments) {
+    const allocated = await effectiveAllocatedAmount(tx, payment.id);
+    total += Number(payment.amount) - allocated;
+  }
+
+  return round2(total);
+}
+
+/**
  * Rewrites the closing balance of a customer or a supplier.
  *
  * The balance is kept in the party row so the list of customers does not have
  * to add up all the invoices every time it is opened. It is always the same
  * number as the sum of the open invoices, because both are written in the
  * same transaction.
+ *
+ * The advance of the party is kept next to it. It is the money of the party
+ * that is not used on a bill yet, so it is shown on its own line in the
+ * khata and never mixed with what the party owes.
  */
 export async function syncPartyBalance(
   tx: Tx,
@@ -258,6 +296,8 @@ export async function syncPartyBalance(
   partyId: string | null,
 ): Promise<void> {
   if (!partyId) return;
+
+  const advanceBalance = await advanceBalanceOf(tx, partyType, partyId);
 
   if (partyType === 'CUSTOMER') {
     const customer = await tx.customer.findUnique({
@@ -275,10 +315,31 @@ export async function syncPartyBalance(
       where: { id: partyId },
       data: {
         balance: Number(customer.openingBalance) + Number(aggregate._sum.balance ?? 0),
+        advanceBalance,
       },
     });
     return;
   }
+
+  const supplier = await tx.supplier.findUnique({
+    where: { id: partyId },
+    select: { openingBalance: true },
+  });
+  if (!supplier) return;
+
+  const aggregate = await tx.purchase.aggregate({
+    where: { supplierId: partyId, status: 'COMPLETED' },
+    _sum: { balance: true },
+  });
+
+  await tx.supplier.update({
+    where: { id: partyId },
+    data: {
+      balance: Number(supplier.openingBalance) + Number(aggregate._sum.balance ?? 0),
+      advanceBalance,
+    },
+  });
+}
 
   const supplier = await tx.supplier.findUnique({
     where: { id: partyId },

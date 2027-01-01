@@ -243,6 +243,11 @@ export interface Customer {
   openingBalance: number;
   /** The closing balance of the khata: what the customer still owes. */
   balance: number;
+  /**
+   * The money the customer has paid in advance: what the shop holds for the
+   * customer and owes back on the next bill.
+   */
+  advanceBalance: number;
   isActive: boolean;
   createdAt: string;
 }
@@ -256,6 +261,11 @@ export interface Supplier {
   openingBalance: number;
   /** The closing balance of the khata: what the shop still owes the supplier. */
   balance: number;
+  /**
+   * The money the shop has paid the supplier in advance: what the supplier
+   * holds for the shop.
+   */
+  advanceBalance: number;
   isActive: boolean;
   createdAt: string;
 }
@@ -492,6 +502,13 @@ export interface LedgerEntry {
   debit: number;
   credit: number;
   balance: number;
+  /**
+   * Set on an advance line: how much the advance of the party changed. A
+   * positive number means the shop holds more of the money of the party.
+   */
+  advanceAmount?: number;
+  /** The advance of the party after this line. */
+  advanceBalance?: number;
 }
 
 export interface PartyLedger {
@@ -504,6 +521,8 @@ export interface PartyLedger {
   totalDebit: number;
   totalCredit: number;
   closingBalance: number;
+  /** The money the party holds as an advance, shown on its own line. */
+  advanceBalance: number;
   entries: LedgerEntry[];
 }
 

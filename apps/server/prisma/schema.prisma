@@ -149,6 +149,10 @@ model Customer {
   /// changes the money, so the list of customers does not have to add up all
   /// the invoices every time it is opened.
   balance        Decimal  @default(0) @db.Decimal(14, 2)
+  /// The money the customer has paid in advance. It is the balance of the
+  /// `1110 Customer Advances` account for this customer: what the shop holds
+  /// for the customer and gives back on the next bill.
+  advanceBalance Decimal  @default(0) @db.Decimal(14, 2)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -171,6 +175,9 @@ model Supplier {
   /// owes the supplier. It is kept up to date inside the transaction that
   /// changes the money.
   balance        Decimal  @default(0) @db.Decimal(14, 2)
+  /// The money the shop has paid the supplier in advance. It is the balance of
+  /// the `1200 Supplier Advances` account for this supplier.
+  advanceBalance Decimal  @default(0) @db.Decimal(14, 2)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

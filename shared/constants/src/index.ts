@@ -73,6 +73,7 @@ export const LEDGER_ENTRY_TYPES = [
   'PAYMENT',
   'SALE_RETURN',
   'PURCHASE_RETURN',
+  'ADVANCE',
   'OPENING',
 ] as const;
 export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
@@ -153,6 +154,7 @@ export const JOURNAL_SOURCE_TYPES = [
   'SALE_RETURN',
   'PURCHASE_RETURN',
   'ADJUSTMENT',
+  'ALLOCATION',
   'EXPENSE',
   'SALARY',
   'RENT',

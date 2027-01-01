@@ -19,11 +19,19 @@ no cloud services, no external APIs.
   stock alerts and a seven-day sales trend. All figures are computed live from
   the database.
 - **Products** - catalogue with SKU, category, unit, purchase price, sale price,
-  tax rate, stock level and reorder level.
+  tax rate, stock level and reorder level. A product can also have a pack
+  (for example 24 pieces per carton), so the shop can sell in pieces or in
+  whole cartons.
 - **Sales** - invoices with line items, discounts, tax and payment status
-  (paid / partial / unpaid). Stock is decremented transactionally.
-- **Purchases** - stock received from suppliers with outstanding payables.
-- **Inventory** - stock on hand, reorder status and stock valuation.
+  (paid / partial / unpaid). Stock is decremented transactionally, and the
+  quantity can be entered in pieces or in packs.
+- **Purchases** - stock received from suppliers with outstanding payables. A
+  purchase moves the weighted average cost of the product.
+- **Inventory** - stock on hand, reorder status and stock valuation at the
+  average cost of one piece.
+- **Cancellation** - a sale or a purchase can be cancelled without deleting
+  it: the stock is put back, the payments are marked as reversed and the
+  document stays in the book. Only the owner and a manager may do this.
 - **Customers / Suppliers** - ledgers with derived outstanding balances, and
   full statement-of-account pages with a running balance.
 - **Payments** - money received from customers and paid to suppliers, either
@@ -90,12 +98,13 @@ cp .env.example .env
 #    Then edit DATABASE_URL and JWT_SECRET in .env
 
 # 3. Create the database (PostgreSQL must be running locally)
-cd apps/server
-bunx prisma migrate dev
+#    db:migrate creates and applies a migration (development)
+bun run db:migrate
+#    db:deploy only applies the migrations that already exist (production)
+#    bun run db:deploy
 bun run db:seed
 
 # 4. Run the application
-cd ../..
 bun run dev
 ```
 
@@ -129,7 +138,22 @@ Change the password immediately after the first sign-in.
 | `bun run db:migrate`   | Create and apply a migration (development)     |
 | `bun run db:deploy`    | Apply pending migrations (production)          |
 | `bun run db:seed`      | Seed the shop profile and owner account        |
+| `bun run db:backup`    | Write a SQL backup of the database to `backups/` |
 | `bun run db:reset`     | Reset the database and re-apply migrations     |
+
+### Updating an existing installation
+
+```bash
+bun run --cwd apps/server db:backup   # 1. back up the data first
+git pull                             # 2. get the new code
+bun run db:deploy                    # 3. apply the migrations
+bun run build                        # 4. build
+bun run dev                          # 5. start
+```
+
+`db:deploy` only applies migrations that already exist. Never use `db:reset`
+on a shop installation - it drops the real data of the shop. See
+[docs/installation.md](docs/installation.md) for the full procedure.
 
 Workspace-scoped commands:
 

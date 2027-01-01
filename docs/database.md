@@ -158,6 +158,62 @@ Every change writes a `StockMovement` row recording the type
 the quantity delta and the resulting balance, so the current quantity can
 always be explained.
 
+### Units: pieces and packs
+
+The stock is always kept in **pieces**. A product may additionally have a pack:
+
+| Column     | Meaning                                              |
+| ---------- | ---------------------------------------------------- |
+| `packSize` | How many pieces one pack holds (24 for a carton)     |
+| `packUnit` | The name of the pack ("CARTON", "DOZEN", "BOX", ...) |
+
+The shopkeeper writes "2" and picks "CARTON", so every invoice and purchase
+line keeps two numbers:
+
+| Column         | Meaning                                                 |
+| -------------- | ------------------------------------------------------- |
+| `quantity`     | The number the shopkeeper entered, in the chosen unit   |
+| `pieceQuantity`| The same quantity in pieces - this is what moves stock  |
+| `unitLabel`    | The unit the quantity was entered in                    |
+
+A pack of 24 pieces written as "2 CARTON" therefore moves 48 pieces and keeps
+2 as the invoiced quantity, so the money on the invoice stays what the
+shopkeeper wrote.
+
+### Average cost
+
+`Product.avgCost` is the moving weighted average cost of **one piece**. It is
+the value the stock is worth, and it is what the profit of an invoice is
+measured against.
+
+- A purchase brings new pieces at their own price, so the average of the old
+  stock and the new stock is worked out again.
+- `SaleItem.unitCost` snapshots the average cost per piece at the moment of the
+  sale, so the profit of an invoice stays known even when the cost changes
+  later.
+- A cancelled invoice, a sale return, a cancelled purchase or a purchase
+  return puts the goods back with the value they left the stock with, so the
+  average cost of what stays is worked out again.
+- A stock adjustment can carry the cost of one piece (`StockAdjustment.unitCost`)
+  when stock is added; a recount only says how many pieces are there and
+  therefore keeps the average cost.
+
+All of this happens inside the Prisma transaction of the document, so the
+stock, the movements and the average cost can never drift apart.
+
+### Cancellation
+
+An invoice is never deleted. `Sale` and `Purchase` carry `cancelledAt`,
+`cancelledById` and `cancelReason`, and the status becomes `CANCELLED`. The
+stock is put back (or taken out again), the payments of the document are
+marked as reversed (`Payment.reversedAt`, `Payment.reversalReason`) and the
+paid amount and balance are reset.
+
+Cancelled invoices and reversed payments are left out of the dashboard, the
+reports and the ledgers, but they stay visible in the list so the money trail
+of the shop stays complete. Only `OWNER` and `MANAGER` may cancel, and the
+check is made on the server.
+
 ## 6. Migrations
 
 ```powershell
@@ -173,6 +229,18 @@ bun run db:generate
 
 Migrations are applied automatically by the setup script and should be applied
 by the deployment process before the service starts.
+
+### Before applying a migration
+
+Take a backup first, so the data can be brought back if the migration goes
+wrong:
+
+```powershell
+bun run --cwd apps/server db:backup
+```
+
+The dump is written to `backups/`. Never run `bun run db:reset` on a shop
+installation - it drops the database and all the real data of the shop.
 
 ### Adding a migration
 

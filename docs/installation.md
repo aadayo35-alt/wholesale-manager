@@ -227,6 +227,39 @@ bun run db:migrate
 bun run db:seed
 ```
 
+### 5.4.1 Updating an existing installation
+
+When new code comes in, the database has to be brought up to the same version.
+The migration is additive, so the data of the shop stays where it is.
+
+```powershell
+# 1. Stop the server (the service, or the terminal running `bun run dev`)
+
+# 2. Take a backup of the data first
+bun run --cwd apps/server db:backup
+
+# 3. Get the new code
+git pull
+
+# 4. Apply the migrations that come with it
+bun run db:deploy
+
+# 5. Build and start again
+bun run build
+bun run dev
+```
+
+Notes:
+
+- `db:deploy` only applies migrations that already exist. Never use
+  `db:reset` on a shop installation - it drops the database with all the real
+  data of the shop.
+- If the application is installed with the offline bundle, run the update of
+  the bundle instead: it applies the pending migrations with
+  `prisma migrate deploy` before it starts the new version.
+- The backup of step 2 is written to `backups/` and can be restored with any
+  PostgreSQL client.
+
 ### 5.5 Build and run
 
 ```powershell

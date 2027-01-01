@@ -13,6 +13,7 @@
     "db:deploy": "bun scripts/prisma-cli.mjs migrate deploy",
     "db:status": "bun scripts/prisma-cli.mjs migrate status",
     "db:backup": "bun scripts/backup-db.mjs",
+    "db:backup:engine": "bun ../../scripts/run-tool.mjs tsx dist/cli.mjs src/scripts/backup-cli.ts",
     "db:seed": "bun ../../scripts/run-tool.mjs tsx dist/cli.mjs prisma/seed.ts",
     "db:reset": "bun scripts/prisma-cli.mjs migrate reset --force",
     "db:cleanup-demo": "bun ../../scripts/run-tool.mjs tsx dist/cli.mjs src/scripts/cleanup-demo-data.ts",

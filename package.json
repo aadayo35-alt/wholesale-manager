@@ -21,6 +21,7 @@
     "db:seed": "bun run --cwd apps/server db:seed",
     "db:reset": "bun run --cwd apps/server db:reset",
     "db:cleanup-demo": "bun run --cwd apps/server db:cleanup-demo",
+    "db:backup": "bun run --cwd apps/server db:backup",
     "test": "bun run --cwd apps/server test",
     "installer:validate": "node installer/build/validate-powershell.mjs",
     "installer:test": "pwsh -NoProfile -File installer/build/test-common.ps1",

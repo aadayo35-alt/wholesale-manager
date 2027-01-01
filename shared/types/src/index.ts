@@ -7,7 +7,10 @@
  */
 
 import type {
+  AccountCode,
+  AccountType,
   BusinessCategory,
+  JournalSourceType,
   LedgerEntryType,
   PaymentDirection,
   PaymentMethod,
@@ -20,6 +23,63 @@ import type {
 } from '@wholesale/constants';
 
 export type { LedgerEntryType } from '@wholesale/constants';
+
+/* -------------------------------------------------------------------------- */
+/* General ledger                                                             */
+/* -------------------------------------------------------------------------- */
+
+/** One account of the chart of accounts. */
+export interface GLAccount {
+  id: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  isCash: boolean;
+  isBank: boolean;
+  isActive: boolean;
+  openingBalance: number;
+  /** The balance of the account, taken from the journal lines. */
+  balance: number;
+}
+
+/** One line of a journal entry. */
+export interface GLJournalLine {
+  id: string;
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  partyId: string | null;
+  partyName: string | null;
+  debit: number;
+  credit: number;
+  memo: string | null;
+}
+
+/** One journal entry with its lines. */
+export interface GLJournalEntry {
+  id: string;
+  number: string;
+  date: string;
+  memo: string | null;
+  sourceType: JournalSourceType;
+  sourceId: string;
+  reversedByEntryId: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  totalDebit: number;
+  totalCredit: number;
+  lines: GLJournalLine[];
+}
+
+/** The balance of one account in the trial balance. */
+export interface TrialBalanceRow {
+  code: string;
+  name: string;
+  type: AccountType;
+  debit: number;
+  credit: number;
+  balance: number;
+}
 
 export interface ApiErrorPayload {
   error: {

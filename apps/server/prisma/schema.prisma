@@ -60,6 +60,7 @@ model User {
   adjustments StockAdjustment[]
   saleReturns SaleReturn[]
   purchaseReturns PurchaseReturn[]
+  journalEntries JournalEntry[]
 
   @@index([role])
 }
@@ -500,4 +501,91 @@ model StockMovement {
 
   @@index([productId])
   @@index([createdAt])
+}
+
+/* -------------------------------------------------------------------------- */
+/* General ledger                                                             */
+/* -------------------------------------------------------------------------- */
+
+/// One account of the chart of accounts.
+///
+/// The account is the heading of the general ledger. Every journal line
+/// points at one of these, and the balance of the account is the sum of its
+/// lines - the account is never given a balance of its own.
+model Account {
+  id              String   @id @default(cuid())
+  /// The number of the account in the chart, for example "1000". It never
+  /// changes, because the entries of the past point at it.
+  code            String   @unique
+  name            String
+  /// ASSET | LIABILITY | EQUITY | REVENUE | EXPENSE | INVENTORY
+  type            String
+  /// True for the accounts that hold cash (Cash in Hand).
+  isCash          Boolean  @default(false)
+  /// True for the accounts that hold bank money (Bank, Easypaisa, JazzCash).
+  isBank          Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  /// The opening balance of the account, in the currency of the shop.
+  openingBalance  Decimal  @default(0) @db.Decimal(14, 2)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  lines JournalLine[]
+
+  @@index([type])
+}
+
+/// One entry of the journal.
+///
+/// Every entry has at least two lines, and the sum of the debits is always
+/// equal to the sum of the credits. Nothing is ever deleted: a cancelled
+/// document gets a reversing entry that points back at this one.
+model JournalEntry {
+  id               String   @id @default(cuid())
+  /// The number of the entry in the book, for example "JE-2026-0001".
+  number           String   @unique
+  date             DateTime
+  memo             String?
+  /// The kind of event the entry was written for.
+  sourceType       String
+  /// The record the entry belongs to. Together with the source type this is
+  /// unique, so a script can be run twice without writing it twice.
+  sourceId         String
+  /// The entry that undoes this one, when the document was cancelled.
+  reversedByEntryId String? @unique
+  createdById      String?
+  createdAt        DateTime @default(now())
+
+  lines        JournalLine[]
+  createdBy    User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  reversedBy   JournalEntry? @relation("Reversal", fields: [reversedByEntryId], references: [id], onDelete: SetNull)
+  reverses     JournalEntry? @relation("Reversal")
+
+  @@unique([sourceType, sourceId])
+  @@index([date])
+  @@index([sourceType])
+}
+
+/// One line of a journal entry.
+///
+/// A line of a customer or a supplier carries the party, so the khata of the
+/// party is a view of the very same rows that make the control account. That
+/// is how the party balances and the control account cannot drift apart.
+model JournalLine {
+  id         String   @id @default(cuid())
+  entryId    String
+  accountId  String
+  /// The customer or the supplier this line belongs to, when it has one.
+  partyId    String?
+  debit      Decimal  @default(0) @db.Decimal(14, 2)
+  credit     Decimal  @default(0) @db.Decimal(14, 2)
+  memo       String?
+  createdAt  DateTime @default(now())
+
+  entry   JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([entryId])
+  @@index([accountId])
+  @@index([partyId])
 }

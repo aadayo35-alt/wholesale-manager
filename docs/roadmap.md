@@ -11,6 +11,7 @@ the shop owner before any code is written.
 | Phase 1 | Piece/pack units, weighted average cost, transactional stock, cancellation without deleting | done |
 | Phase 2 | Customer/supplier ledger (khata), payments, invoice allocations, returns, adjustments, financial reports | done |
 | Phase 3A | Automatic daily backup with retention | 3A.1 done, 3A.2 and 3A.3 waiting |
+| Phase 3B | Double-entry accounting: the general ledger, the chart of accounts, the opening balances, the backfill of the old records and the proof | the core is done, the live posting of the new records is next |
 | Later | Schemes, quotation, sales order, tiered pricing | not started |
 
 The list of modules and the order of the work now come from
@@ -30,14 +31,36 @@ backup it cannot restore is in place (`apps/server/src/scripts/backup-engine.ts`
 | 3A.2 | The same rules for the installer of the shop computer (`installer/payload/Backup.ps1`) and the mirror to the synced folder | waiting |
 | 3A.3 | The schedule on the shop computer: 14:00 and 21:00, and a run as soon as possible after a missed start | waiting |
 
-### 3B - credit limit and audit log
+### 3B - the accounting of the shop
+
+The design is in [accounting-design.md](./accounting-design.md) and the owner
+has approved it. The core is in place:
+
+- the tables `Account`, `JournalEntry` and `JournalLine`,
+- the chart of accounts,
+- the opening balances (the cash and the bank of the day the accounting
+  starts are still to be told by the owner),
+- the backfill of the records that are already in the book, with the proof
+  (the khata of the customer, the khata of the supplier, the value of the
+  stock and the trial balance),
+- the command line: `bun run --cwd apps/server db:accounting -- backfill`.
+
+What comes next:
+
+- the posting of the new sales, purchases, payments, returns and adjustments
+  as they happen, and the advance that applies itself to the oldest bill,
+- the expenses and the salaries,
+- the cash, the bank and the closing of the day,
+- the reports: Profit & Loss, Trial Balance, Balance Sheet and Cash Flow.
+
+### 3D - credit limit and audit log
 
 - A credit limit per customer, checked on the server when a sale is made.
 - A warning in the app when the limit is reached.
 - The owner may pass the limit, and the pass is written to the audit log.
 - An audit log of who changed what.
 
-### 3C - tiered pricing
+### 3E - tiered pricing
 
 Price steps per product (for example a carton is cheaper than a piece). The
 schemes, the quotation and the sales order come after this one.

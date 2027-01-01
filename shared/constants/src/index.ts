@@ -86,6 +86,100 @@ export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
 export const ALLOCATION_TARGET_TYPES = ['SALE', 'PURCHASE'] as const;
 export type AllocationTargetType = (typeof ALLOCATION_TARGET_TYPES)[number];
 
+/**
+ * The kinds of account the general ledger holds.
+ *
+ * `INVENTORY` is kept apart from `ASSET` so the reports can show the stock of
+ * the shop on its own line.
+ */
+export const ACCOUNT_TYPES = [
+  'ASSET',
+  'LIABILITY',
+  'EQUITY',
+  'REVENUE',
+  'EXPENSE',
+  'INVENTORY',
+] as const;
+
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+/**
+ * The codes of the chart of accounts.
+ *
+ * The code is the identity of an account, so the numbers are never reused.
+ * The owner can add more accounts (a second bank account for example); the
+ * ones below are the ones the book of the shop needs.
+ */
+export const ACCOUNT_CODES = {
+  CASH: '1000',
+  BANK: '1010',
+  EASYPAISA: '1020',
+  JAZZCASH: '1030',
+  CUSTOMER_RECEIVABLES: '1100',
+  CUSTOMER_ADVANCES: '1110',
+  SUPPLIER_ADVANCES: '1200',
+  INVENTORY: '1300',
+  SUPPLIER_PAYABLES: '1500',
+  UNAPPLIED_PAYMENTS: '1600',
+  TAX_PAYABLE: '2100',
+  OPENING_BALANCE_EQUITY: '3000',
+  OWNER_CAPITAL: '3100',
+  OWNER_DRAWINGS: '3200',
+  SALES_REVENUE: '4000',
+  SALES_RETURNS: '4100',
+  COST_OF_GOODS_SOLD: '5000',
+  PURCHASE_RETURNS: '5100',
+  EXPENSES: '6000',
+  SALARIES: '6100',
+  RENT: '6200',
+  INVENTORY_LOSS: '6300',
+  CASH_OVER_SHORT: '6400',
+  BANK_CHARGES: '6500',
+} as const;
+
+export type AccountCode = (typeof ACCOUNT_CODES)[keyof typeof ACCOUNT_CODES];
+
+/**
+ * The kinds of entry that can be posted to the general ledger.
+ *
+ * The pair of `sourceType` and `sourceId` is unique, so a script can be run
+ * twice without writing the same entry twice.
+ */
+export const JOURNAL_SOURCE_TYPES = [
+  'OPENING',
+  'SALE',
+  'PURCHASE',
+  'PAYMENT',
+  'SALE_RETURN',
+  'PURCHASE_RETURN',
+  'ADJUSTMENT',
+  'EXPENSE',
+  'SALARY',
+  'RENT',
+  'DEPOSIT',
+  'WITHDRAWAL',
+  'DAY_CLOSE',
+  'REVERSAL',
+] as const;
+
+export type JournalSourceType = (typeof JOURNAL_SOURCE_TYPES)[number];
+
+/**
+ * The account a payment method is posted to.
+ *
+ * The owner can change the mapping of a method in the settings. A payment
+ * whose method is not in the list cannot be posted to a cash or bank account;
+ * it goes to `UNAPPLIED_PAYMENTS` until the method is known.
+ */
+export const PAYMENT_METHOD_ACCOUNTS: Record<string, string> = {
+  CASH: ACCOUNT_CODES.CASH,
+  BANK_TRANSFER: ACCOUNT_CODES.BANK,
+  CHEQUE: ACCOUNT_CODES.BANK,
+  EASYPAISA: ACCOUNT_CODES.EASYPAISA,
+  JAZZCASH: ACCOUNT_CODES.JAZZCASH,
+  CARD: ACCOUNT_CODES.BANK,
+};
+
 /** Reasons recorded on a stock adjustment. */
 export const STOCK_ADJUSTMENT_REASONS = [
   'DAMAGE',

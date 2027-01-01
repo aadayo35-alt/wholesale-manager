@@ -1,8 +1,9 @@
 # Accounting design (Step 1)
 
-This is the design of the double-entry accounting of the shop. No code has
-been written for it yet - this paper is the plan that has to be approved
-first.
+This is the design of the double-entry accounting of the shop. The owner has
+**approved** it, and the core of it (Step 2 of section 11) is **built and
+running**: the tables, the chart of accounts, the opening balances, the
+backfill of the existing records and the proof.
 
 ## 1. The tables that are added
 
@@ -15,8 +16,9 @@ Account
 JournalEntry
   id, number (unique), date, memo, sourceType, sourceId,
   reversedByEntryId?, createdById?, createdAt
-  sourceType: OPENING | SALE | PURCHASE | PAYMENT | RETURN | ADJUSTMENT |
-              EXPENSE | SALARY | RENT | DEPOSIT | WITHDRAWAL | DAY_CLOSE | REVERSAL
+  sourceType: OPENING | SALE | PURCHASE | PAYMENT | SALE_RETURN |
+              PURCHASE_RETURN | ADJUSTMENT | EXPENSE | SALARY | RENT |
+              DEPOSIT | WITHDRAWAL | DAY_CLOSE | REVERSAL
 
 JournalLine
   id, entryId, accountId, partyId?, debit, credit, memo
@@ -31,7 +33,7 @@ balance.
 double counting is prevented:
 
 - a line of a customer has `partyId = <customer>` and the account
-  `1400 Customer Receivables`,
+  `1100 Customer Receivables`,
 - a line of a supplier has `partyId = <supplier>` and the account
   `1500 Supplier Payables`,
 - the balance of the control account is the sum of the lines that carry that
@@ -51,13 +53,13 @@ double counting is prevented:
 | 1100 | Customer Receivables | ASSET | control account, party lines |
 | 1110 | Customer Advances | LIABILITY | customer ne pehle paisa diya |
 | 1200 | Supplier Advances | ASSET | hum ne supplier ko pehle paisa diya |
-| 1300 | Inventory | ASSET | stock ki value |
-| 1400 | Receivables Control | ASSET | customers ka total (see note) |
-| 1500 | Payables Control | LIABILITY | suppliers ka total |
+| 1300 | Inventory | INVENTORY | stock ki value |
+| 1500 | Supplier Payables | LIABILITY | control account, party lines |
 | 1600 | Unapplied Payments | LIABILITY | payments jo kisi account par nahi lagi |
+| 2100 | Tax Payable | LIABILITY | tax alag account mein (owner ka faisla) |
 | 3000 | Opening Balance Equity | EQUITY | sirf shuruaat ke opening ke liye |
 | 3100 | Owner Capital | EQUITY | |
-| 3200 | Owner Drawings | EQUITY | |
+| 3200 | Owner Drawings | EQUITY | owner ka apna paisa (expense nahi) |
 | 4000 | Sales Revenue | REVENUE | |
 | 4100 | Sales Returns | REVENUE | contra |
 | 5000 | Cost of Goods Sold | EXPENSE | |
@@ -69,8 +71,9 @@ double counting is prevented:
 | 6400 | Cash Over / Short | EXPENSE | day close ka farq |
 | 6500 | Bank Charges | EXPENSE | |
 
-**Note on the control accounts.** `1100`/`1400` do the same work twice by
-mistake - that is wrong. The correct pair is:
+**Note on the control accounts.** There is only **one** account for the
+customers and **one** for the suppliers. The account and the parties are the
+same rows, so they cannot disagree:
 
 | Account | What it holds | How its balance is known |
 | ------- | ------------- | ------------------------ |
@@ -132,7 +135,7 @@ right (see section 9).
 
 | Event | Debit | Credit |
 | ----- | ----- | ------ |
-| Sale (credit) | 1100 Customer Receivables (total) | 4000 Sales Revenue (net), 1300 Inventory (cost) |
+| Sale (credit) | 1100 Customer Receivables (total) | 4000 Sales Revenue (net), 2100 Tax Payable (tax), 1300 Inventory (cost) |
 | Sale - cash received at the counter | 1000 Cash (paid) | 1100 Customer Receivables (paid) |
 | Purchase (credit) | 1300 Inventory (cost) | 1500 Supplier Payables (total) |
 | Purchase - cash paid | 1500 Supplier Payables (paid) | 1000 Cash |
@@ -179,6 +182,19 @@ The stock of the shop is `stockQuantity x avgCost` of every product at the
 moment the accounting starts. The opening entry is written **once** and is
 marked as such, so running the backfill again never writes it twice.
 
+The cash and the bank of the day the accounting starts are read from the
+environment, so the owner sets them once:
+
+| Variable | Account |
+| -------- | ------- |
+| `OPENING_CASH` | 1000 Cash in Hand |
+| `OPENING_BANK` | 1010 Bank |
+| `OPENING_EASYPAISA` | 1020 Easypaisa |
+| `OPENING_JAZZCASH` | 1030 JazzCash |
+
+While these numbers are not given, only the stock, the receivables, the
+payables and the old records are posted. Nothing is guessed.
+
 ## 7. The backfill of the records that already exist
 
 The records that are already in the book (the one invoice, the one purchase,
@@ -217,12 +233,12 @@ In the database of the shop right now there is **no payment row at all**: the
 invoice `MWS-2026-0001` carries `paidAmount = 1000` and the purchase
 `POMWS-2026-0001` carries `paidAmount = 2000`, but there is no `Payment`
 record for them. These two amounts are the ones that cannot be mapped to a
-cash or bank account, because there is no method and no payment record. My
-proposal: they are posted to `1600 Unapplied Payments` with a note "the old
-invoice, paid amount without a payment record", the balances of the customer
-and the supplier stay exactly as they are, and the owner is shown the two
-lines in the list of the payments to be mapped. The owner then says "this was
-cash" or "this was the bank", and the line moves.
+cash or bank account, because there is no method and no payment record. The
+**decision of the owner**: they are posted to `1600 Unapplied Payments` with
+a note "the old invoice, paid amount without a payment record", the balances
+of the customer and the supplier stay exactly as they are, and the owner is
+shown the two lines in the list of the payments to be mapped. The owner then
+says "this was cash" or "this was the bank", and the line moves.
 
 ## 9. The three examples of the shop as journal entries
 
@@ -297,35 +313,46 @@ Dr 6000 Expenses                   7,000   (the expenses of the period)
 ```
 **Net profit = 50,000 - 7,000 = 43,000.** ✔
 
-## 10. What still needs an answer from the client
+## 10. The answers of the owner
 
-1. **Tax** - the tax of the invoice is part of the sales revenue, or is there
-   a separate "Tax Payable" account? (proposal: a separate account 4500 Tax
-   Payable, so the revenue is clean)
-2. **Opening balances of the shop** - the cash and the bank of the day the
-   accounting starts have to be told by the owner. The stock is known by
-   itself.
-3. **The two old paid amounts** (1,000 and 2,000 of section 8) - cash or
-   bank?
-4. **The customer advances** - are they shown in the khata of the customer as
-   a separate line (my proposal), or only as a number under the balance?
-5. **Owner drawings** - is money taken out of the shop by the owner recorded
-   as an expense, or as a drawing (which does not change the profit)? My
-   proposal: drawing, not an expense.
-6. **The accounts of the shop** - Easypaisa and JazzCash: are they separate
-   accounts, or are they wallets of the same bank? The proposal above treats
-   them as separate accounts.
+The owner has approved the design and these answers:
+
+1. **Tax** - a **separate account `2100 Tax Payable`**, so the sales revenue
+   stays clean. (done)
+2. **The two old paid amounts** (1,000 and 2,000 of section 8) - they are
+   posted to **`1600 Unapplied Payments`**, with a note, until the owner says
+   which cash or bank account they belong to. (done)
+3. **The customer advances** - they are shown in the khata of the customer as
+   a **separate line**. (done)
+4. **Owner drawings** - money taken out by the owner is **`3200 Owner
+   Drawings`**, not an expense, so the profit is not changed by it. (done)
+5. **Easypaisa and JazzCash** - they are **separate accounts** (1020 and
+   1030). (done)
+6. **The opening balances of the shop** - the owner has still not told the
+   cash and the bank of the day the accounting starts. They are read from
+   `OPENING_CASH`, `OPENING_BANK`, `OPENING_EASYPAISA` and
+   `OPENING_JAZZCASH`. Until they are given, only the stock, the
+   receivables, the payables and the old records are posted.
 
 ## 11. The steps that follow
 
-| Step | What |
-| ---- | ---- |
-| 1 | This design - waiting for the approval |
-| 2 | The tables `Account`, `JournalEntry`, `JournalLine`, the chart of accounts, the opening balances, the backfill script and the proof |
-| 3 | The posting of the sale, the purchase, the payment, the return and the adjustment, and the advance that applies itself |
-| 4 | The expenses and the salaries |
-| 5 | The cash, the bank and the closing of the day |
-| 6 | The profit and the reports (Profit & Loss, Trial Balance, Balance Sheet, Cash Flow) |
-| 7 | The users, the permissions, the audit log and the mobile view |
-| 8 | The expiry and the damaged stock |
-| 9 | The backup to the external drive and to Google Drive |
+| Step | What | Where it stands |
+| ---- | ---- | --------------- |
+| 1 | This design | **approved** |
+| 2 | The tables `Account`, `JournalEntry`, `JournalLine`, the chart of accounts, the opening balances, the backfill script and the proof | **done** |
+| 3 | The posting of the sale, the purchase, the payment, the return and the adjustment, and the advance that applies itself | next, after the approval of step 2 |
+| 4 | The expenses and the salaries | |
+| 5 | The cash, the bank and the closing of the day | |
+| 6 | The profit and the reports (Profit & Loss, Trial Balance, Balance Sheet, Cash Flow) | |
+| 7 | The users, the permissions, the audit log and the mobile view | |
+| 8 | The expiry and the damaged stock | |
+| 9 | The backup to the external drive and to Google Drive | |
+
+### How step 2 is run
+
+```
+bun run --cwd apps/server db:accounting -- backfill   # likhta hai (dobara chalane se kuch nahi hota)
+bun run --cwd apps/server db:accounting -- proof      # sirf saboot
+bun run --cwd apps/server db:accounting -- trial      # trial balance
+bun run --cwd apps/server db:accounting -- accounts   # chart of accounts
+```

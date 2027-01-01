@@ -4,6 +4,9 @@
  * Builds the report datasets and renders them as Excel workbooks or PDF
  * documents. All figures come from live database records; nothing is faked.
  */
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import type { ReportDefinition, ReportRow, ReportType } from '@wholesale/types';
@@ -289,9 +292,48 @@ export async function renderExcel(report: ReportDefinition): Promise<Buffer> {
   return Buffer.from(output as ArrayBuffer);
 }
 
+/**
+ * Loads the PDF library.
+ *
+ * The normal build of PDFKit needs the package `fontkit` beside it. Some
+ * installations cannot find that package, and then the PDF cannot be made.
+ * The standalone build of PDFKit carries the font handling inside itself, so
+ * it works without the extra package. The standalone build is used only when
+ * the normal one cannot be loaded.
+ */
+async function loadPdfLibrary(): Promise<new (options?: Record<string, unknown>) => any> {
+  try {
+    const module = (await import('pdfkit')) as { default?: unknown };
+    return (module.default ?? module) as new (options?: Record<string, unknown>) => any;
+  } catch (error) {
+    const standalone = loadStandalonePdfKit();
+    if (!standalone) throw error;
+    return standalone;
+  }
+}
+
+/**
+ * The standalone build of PDFKit, when it is there.
+ *
+ * The file sits next to the entry point of the package, so the folder of the
+ * entry point gives the place to look.
+ */
+function loadStandalonePdfKit(): (new (options?: Record<string, unknown>) => any) | null {
+  try {
+    const require = createRequire(import.meta.url);
+    const entry = require.resolve('pdfkit');
+    const standalone = join(dirname(entry), 'pdfkit.standalone.js');
+    if (!existsSync(standalone)) return null;
+    const module = require(standalone) as { default?: unknown };
+    return (module.default ?? module) as new (options?: Record<string, unknown>) => any;
+  } catch {
+    return null;
+  }
+}
+
 /** Renders a report as a PDF document buffer. */
 export async function renderPdf(report: ReportDefinition, shopName: string): Promise<Buffer> {
-  const PDFDocument = (await import('pdfkit')).default;
+  const PDFDocument = await loadPdfLibrary();
   const document = new PDFDocument({ size: 'A4', margin: 40, layout: 'landscape' });
 
   const chunks: Buffer[] = [];

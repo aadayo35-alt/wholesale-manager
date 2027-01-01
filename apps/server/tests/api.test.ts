@@ -1462,6 +1462,14 @@ describe('Phase 2 settlement', () => {
   });
 
   test('keeps an advance as money that is not applied yet', async () => {
+    // The test uses a customer of its own, so the invoices of the other
+    // tests of this block cannot change the numbers.
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Advance Customer PH2', openingBalance: 0 },
+    });
+    const customerId = customer.body.data.id;
+
     const advance = await call<{ data: { id: string; allocatedAmount: number; unallocatedAmount: number } }>(
       '/payments',
       {
@@ -1470,7 +1478,7 @@ describe('Phase 2 settlement', () => {
           direction: 'RECEIVE',
           amount: 500,
           method: 'CASH',
-          customerId: ownCustomerId,
+          customerId,
         },
       },
     );
@@ -1480,22 +1488,26 @@ describe('Phase 2 settlement', () => {
     expect(advance.body.data.unallocatedAmount).toBe(500);
 
     // The advance does not change what the customer owes yet.
-    const before = await storedCustomerBalance(ownCustomerId);
-    expect(before).toBe(await derivedCustomerBalance(ownCustomerId));
+    const before = await storedCustomerBalance(customerId);
+    expect(before).toBe(await derivedCustomerBalance(customerId));
 
-    const sale = await makeSale(ownCustomerId, 3, 40);
+    const sale = await makeSale(customerId, 3, 40);
 
-    const allocated = await call<{ data: { allocatedAmount: number; unallocatedAmount: number } }>(
-      `/payments/${advance.body.data.id}/allocate`,
-      { method: 'POST', body: { allocations: [{ saleId: sale.id, amount: 120 }] } },
+    // The advance goes on the oldest invoice that is still open by itself,
+    // so the invoice is paid and the rest of the money stays an advance.
+    const applied = await call<{ data: { allocatedAmount: number; unallocatedAmount: number } }>(
+      `/payments/${advance.body.data.id}`,
     );
-
-    expect(allocated.status).toBe(200);
-    expect(allocated.body.data.allocatedAmount).toBe(120);
-    expect(allocated.body.data.unallocatedAmount).toBe(380);
+    expect(applied.status).toBe(200);
+    expect(applied.body.data.allocatedAmount).toBe(120);
+    expect(applied.body.data.unallocatedAmount).toBe(380);
 
     const after = await call(`/sales/${sale.id}`);
     expect(after.body.data.balance).toBe(0);
+
+    // The customer owes nothing more than what the invoices say.
+    const balance = await storedCustomerBalance(customerId);
+    expect(balance).toBe(await derivedCustomerBalance(customerId));
   });
 
   test('refuses to allocate more than the payment holds', async () => {

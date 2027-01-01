@@ -55,10 +55,22 @@ describe('the proof that the .env of the shop is harmless', () => {
       process.stdout.write(testUrl);
     `;
 
+    // The child gets a clean environment. Without this the child would
+    // inherit the `DATABASE_URL` of the test run, and the proof would show
+    // the URL of the test run instead of the URL that comes from the `.env`
+    // of the shop. The `.env` of the shop has to be the only source here.
+    const childEnv = { ...process.env };
+    delete childEnv.DATABASE_URL;
+
+    // The child runs in the folder of the temporary shop. Bun reads the
+    // `.env` files of the folder it runs in, so this keeps the `.env` of the
+    // project (and the `.env.test` of the test run) out of the proof.
     const child = Bun.spawn(['bun', 'run', '-'], {
       stdin: new TextEncoder().encode(script),
       stdout: 'pipe',
       stderr: 'pipe',
+      env: childEnv,
+      cwd: repoRoot,
     });
 
     const output = await new Response(child.stdout).text();

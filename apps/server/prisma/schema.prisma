@@ -143,6 +143,11 @@ model Customer {
   phone          String?
   address        String?
   openingBalance Decimal  @default(0) @db.Decimal(14, 2)
+  /// The closing balance of the khata of this customer: what the customer
+  /// still owes the shop. It is kept up to date inside the transaction that
+  /// changes the money, so the list of customers does not have to add up all
+  /// the invoices every time it is opened.
+  balance        Decimal  @default(0) @db.Decimal(14, 2)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -161,6 +166,10 @@ model Supplier {
   phone          String?
   address        String?
   openingBalance Decimal  @default(0) @db.Decimal(14, 2)
+  /// The closing balance of the khata of this supplier: what the shop still
+  /// owes the supplier. It is kept up to date inside the transaction that
+  /// changes the money.
+  balance        Decimal  @default(0) @db.Decimal(14, 2)
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -202,6 +211,7 @@ model Sale {
   items    SaleItem[]
   payments Payment[]
   returns  SaleReturn[]
+  allocations PaymentAllocation[]
 
   @@index([createdAt])
   @@index([paymentStatus])
@@ -262,6 +272,7 @@ model Purchase {
   items    PurchaseItem[]
   payments Payment[]
   returns  PurchaseReturn[]
+  allocations PaymentAllocation[]
 
   @@index([createdAt])
   @@index([paymentStatus])
@@ -305,6 +316,9 @@ model Payment {
   supplierId  String?
   userId      String?
   amount      Decimal  @db.Decimal(14, 2)
+  /// The part of the payment that is allocated to invoices. The rest is an
+  /// advance that stays on the account of the party until an invoice uses it.
+  allocatedAmount Decimal @default(0) @db.Decimal(14, 2)
   method      String   @default("CASH")
   reference   String?
   notes       String?
@@ -322,6 +336,7 @@ model Payment {
   customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
   supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  allocations PaymentAllocation[]
 
   @@index([direction])
   @@index([customerId])
@@ -329,6 +344,30 @@ model Payment {
   @@index([saleId])
   @@index([purchaseId])
   @@index([paidAt])
+}
+
+/// A part of a payment that settles one invoice.
+///
+/// One payment can settle several invoices and one invoice can be settled by
+/// several payments, so the money is written down here instead of on the
+/// payment itself. The payment keeps the invoice it was recorded against in
+/// `saleId` / `purchaseId`; the allocations say how the money is spread.
+model PaymentAllocation {
+  id         String   @id @default(cuid())
+  paymentId  String
+  /// The invoice this part of the money settles.
+  saleId     String?
+  purchaseId String?
+  amount     Decimal  @db.Decimal(14, 2)
+  createdAt  DateTime @default(now())
+
+  payment  Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  sale     Sale?    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  purchase Purchase? @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@index([saleId])
+  @@index([purchaseId])
 }
 
 /// A manual correction to the stock of a product (damage, expiry, recount).

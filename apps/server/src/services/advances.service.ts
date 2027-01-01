@@ -18,7 +18,7 @@ import {
   syncInvoice,
   syncPartyBalance,
 } from './settlement.js';
-import { postAdvanceApplication } from './accounting-posting.service.js';
+import { postAdvanceApplication, ensurePaymentPosted } from './accounting-posting.service.js';
 import { round2 } from './accounting.service.js';
 import type { Tx } from './settlement.js';
 
@@ -38,6 +38,11 @@ interface OpenInvoice {
 interface AdvanceSource {
   paymentId: string;
   number: string;
+  amount: number;
+  method: string;
+  customerId: string | null;
+  supplierId: string | null;
+  paidAt: Date;
   remaining: number;
 }
 
@@ -55,7 +60,15 @@ async function advanceSources(
       ...(kind === 'CUSTOMER' ? { customerId: partyId } : { supplierId: partyId }),
     },
     orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
-    select: { id: true, number: true, amount: true },
+    select: {
+      id: true,
+      number: true,
+      amount: true,
+      method: true,
+      customerId: true,
+      supplierId: true,
+      paidAt: true,
+    },
   });
 
   const sources: AdvanceSource[] = [];
@@ -63,7 +76,16 @@ async function advanceSources(
     const allocated = await effectiveAllocatedAmount(tx, payment.id);
     const remaining = round2(Number(payment.amount) - allocated);
     if (remaining <= 0.001) continue;
-    sources.push({ paymentId: payment.id, number: payment.number, remaining });
+    sources.push({
+      paymentId: payment.id,
+      number: payment.number,
+      amount: Number(payment.amount),
+      method: payment.method,
+      customerId: payment.customerId,
+      supplierId: payment.supplierId,
+      paidAt: payment.paidAt,
+      remaining,
+    });
   }
 
   return sources;
@@ -179,6 +201,21 @@ async function useAdvances(
   for (const source of sources) {
     let remaining = source.remaining;
 
+    // The money of the advance is written to the book before it is used on a
+    // bill, so the book always says where the money came from.
+    await ensurePaymentPosted(tx, {
+      id: source.paymentId,
+      number: source.number,
+      direction: kind === 'CUSTOMER' ? 'RECEIVE' : 'PAY',
+      amount: source.amount,
+      method: source.method,
+      customerId: source.customerId,
+      supplierId: source.supplierId,
+      paidAt: source.paidAt,
+      allocated: round2(source.amount - source.remaining),
+      unallocated: source.remaining,
+    });
+
     for (const invoice of invoices) {
       if (remaining <= 0.001) break;
       if (invoice.outstanding <= 0.001) continue;
@@ -217,6 +254,7 @@ async function useAdvances(
   // allocations, in the same transaction.
   for (const key of touched) {
     const [invoiceKind, invoiceId] = key.split(':');
+    if (!invoiceId) continue;
     await syncInvoice(tx, invoiceKind as 'SALE' | 'PURCHASE', invoiceId);
   }
 

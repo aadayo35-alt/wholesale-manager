@@ -25,10 +25,17 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
 const serverRoot = path.join(repoRoot, 'apps', 'server');
+
+// The guard that keeps the verification away from the database of the shop.
+const requireFromServer = createRequire(path.join(serverRoot, 'package.json'));
+const { assertTestDatabaseUrl, isTestDatabaseName } = requireFromServer(
+  path.join(serverRoot, 'src', 'lib', 'test-database.cjs'),
+);
 
 const TEST_DATABASE = 'wholesale_manager_test';
 const PORT = Number(process.env.VERIFY_PORT ?? 4100);
@@ -45,30 +52,17 @@ const ALL_SCRIPTS = [
 ];
 
 /**
- * The environment of the repository root, loaded without overwriting.
+ * The environment of the repository, loaded without overwriting.
  *
- * The file is read directly, so the runner does not need a package of its own.
+ * The loader of the server is used, so the `.env` of the root and the `.env`
+ * of the server are read the same way as everywhere else. A `DATABASE_URL`
+ * that is given explicitly is never replaced by a file.
  */
-async function loadRootEnv() {
-  const { readFileSync } = await import('node:fs');
-  const file = path.join(repoRoot, '.env');
-  if (!existsSync(file)) return;
-
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    const separator = trimmed.indexOf('=');
-    if (separator === -1) continue;
-    const key = trimmed.slice(0, separator).trim();
-    let value = trimmed.slice(separator + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    if (process.env[key] === undefined) process.env[key] = value;
-  }
+function loadEnvironment() {
+  const { loadEnvironmentFiles } = requireFromServer(
+    path.join(serverRoot, 'src', 'config', 'environment-files.cjs'),
+  );
+  loadEnvironmentFiles({ repoRoot, serverRoot, protect: ['DATABASE_URL'] });
 }
 
 /** The connection string of the verification database. */
@@ -77,6 +71,12 @@ function testDatabaseUrl() {
   if (!base) throw new Error('DATABASE_URL is not set in the environment of the repository.');
   const url = new URL(base);
   url.pathname = `/${TEST_DATABASE}`;
+
+  // The guard refuses a URL that does not point at a test database.
+  assertTestDatabaseUrl(url.toString());
+  if (!isTestDatabaseName(TEST_DATABASE)) {
+    throw new Error(`The verification database "${TEST_DATABASE}" is not a test database.`);
+  }
   return url.toString();
 }
 
@@ -126,7 +126,7 @@ function applyMigrations(databaseUrl) {
   console.log('[verify] Applying the migrations to the verification database');
   run(process.execPath, [path.join(serverRoot, 'scripts', 'prisma-cli.mjs'), 'migrate', 'deploy'], {
     cwd: serverRoot,
-    env: { DATABASE_URL: databaseUrl },
+    env: { DATABASE_URL: databaseUrl, NODE_ENV: 'test' },
   });
 }
 
@@ -150,6 +150,7 @@ function startServer(databaseUrl) {
       env: {
         ...process.env,
         DATABASE_URL: databaseUrl,
+        NODE_ENV: 'test',
         PORT: String(PORT),
         HOST: '127.0.0.1',
         EXPOSE_DATABASE_NAME: 'true',
@@ -203,7 +204,7 @@ function runScript(script, databaseUrl) {
 }
 
 async function main() {
-  await loadRootEnv();
+  loadEnvironment();
   const databaseUrl = testDatabaseUrl();
 
   await ensureDatabaseExists(databaseUrl);

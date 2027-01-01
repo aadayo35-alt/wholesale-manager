@@ -11,6 +11,11 @@
  * script before it writes a single row.
  */
 const { execFileSync } = require('child_process');
+const path = require('path');
+
+const { isTestDatabaseName } = require(
+  path.join(__dirname, '..', '..', 'apps', 'server', 'src', 'lib', 'test-database.cjs'),
+);
 
 /** The only database the browser checks are allowed to touch. */
 const ALLOWED_DATABASE = 'wholesale_manager_test';
@@ -47,7 +52,7 @@ function databaseNameOf(baseUrl) {
  */
 function assertIsolatedDatabase(baseUrl) {
   const name = databaseNameOf(baseUrl);
-  if (name === ALLOWED_DATABASE) return;
+  if (name === ALLOWED_DATABASE || isTestDatabaseName(name)) return;
 
   if (name === '') {
     console.error(

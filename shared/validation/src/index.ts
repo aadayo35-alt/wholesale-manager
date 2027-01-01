@@ -131,6 +131,11 @@ export const updateSupplierSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+/// How the money of a payment was received or paid.
+export const paymentMethodSchema = z.enum(
+  PAYMENT_METHODS as unknown as [string, ...string[]]
+).transform((value) => value as (typeof PAYMENT_METHODS)[number]);
+
 export const saleItemSchema = z.object({
   productId: z.string().cuid('Invalid product'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
@@ -144,6 +149,9 @@ export const createSaleSchema = z.object({
   customerId: z.string().cuid().optional().nullable(),
   discount: z.coerce.number().min(0).optional().default(0),
   paidAmount: z.coerce.number().min(0).optional().default(0),
+  /// How the money was received at the counter. It decides which account of
+  /// the shop the money is put on.
+  paymentMethod: paymentMethodSchema.optional().default('CASH'),
   notes: z.string().trim().max(1000).optional().nullable(),
   items: z.array(saleItemSchema).min(1, 'Add at least one product to the sale'),
 });
@@ -210,10 +218,6 @@ export const listQuerySchema = z.object({
 export const paymentDirectionSchema = z.enum(
   PAYMENT_DIRECTIONS as unknown as [string, ...string[]]
 ).transform((value) => value as (typeof PAYMENT_DIRECTIONS)[number]);
-
-export const paymentMethodSchema = z.enum(
-  PAYMENT_METHODS as unknown as [string, ...string[]]
-).transform((value) => value as (typeof PAYMENT_METHODS)[number]);
 
 /**
  * One part of a payment that settles one invoice.

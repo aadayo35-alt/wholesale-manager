@@ -146,6 +146,7 @@ export async function getCustomerLedger(options: LedgerOptions): Promise<PartyLe
     totalDebit,
     totalCredit,
     closingBalance: closingBalanceOf(entries, openingBalance),
+    advanceBalance: Number(customer.advanceBalance),
     entries,
   };
 }
@@ -259,6 +260,7 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
     totalDebit,
     totalCredit,
     closingBalance: closingBalanceOf(entries, openingBalance),
+    advanceBalance: Number(supplier.advanceBalance),
     entries,
   };
 }

@@ -8,6 +8,9 @@ import { balanceOf, paymentStatusOf } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
 import { piecesOf } from './costing.js';
 import { syncPartyBalance } from './settlement.js';
+import { applyAdvances } from './advances.service.js';
+import { postPayment, postSale } from './accounting-posting.service.js';
+import { ensureChartOfAccounts, round2 } from './accounting.service.js';
 import type { PaymentStatus, SaleStatus } from '@wholesale/constants';
 import type { Sale, SaleItem } from '@wholesale/types';
 
@@ -15,6 +18,8 @@ export interface SaleInput {
   customerId?: string | null;
   discount: number;
   paidAmount: number;
+  /** How the money was received at the counter ("CASH", "EASYPAISA", ...). */
+  paymentMethod?: string | null;
   notes?: string | null;
   items: {
     productId: string;
@@ -169,8 +174,14 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
 
   const shop = await prisma.shop.findFirst({ orderBy: { createdAt: 'asc' } });
   const invoiceNumber = await nextInvoiceNumber(shop?.invoicePrefix ?? 'INV');
+  const paymentMethod = input.paymentMethod ?? 'CASH';
 
   const sale = await prisma.$transaction(async (tx) => {
+    // The book of the shop is written in the same transaction as the sale, so
+    // the invoice, the stock, the money and the ledger always agree. If the
+    // ledger refuses an entry, the whole sale is rolled back with it.
+    await ensureChartOfAccounts(tx);
+
     let subtotal = 0;
     let taxAmount = 0;
 
@@ -195,7 +206,11 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
       };
     });
 
-    const total = Math.max(0, subtotal + taxAmount - input.discount);
+    // The discount can never be more than the goods are worth, so the
+    // invoice always has a revenue part and the entry of the sale can be
+    // written.
+    const discount = Math.min(input.discount, subtotal);
+    const total = Math.max(0, subtotal + taxAmount - discount);
     const paidAmount = Math.min(input.paidAmount, total);
     const amounts = { total, creditedAmount: 0, paidAmount };
 
@@ -207,7 +222,7 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
         status: 'COMPLETED',
         paymentStatus: paymentStatusOf(amounts),
         subtotal,
-        discount: input.discount,
+        discount,
         taxAmount,
         total,
         paidAmount,
@@ -215,6 +230,23 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
         notes: input.notes ?? null,
         items: { create: lineItems },
       },
+    });
+
+    // The entry of the sale: the customer owes the whole invoice, the tax
+    // goes to the tax account and the goods leave the stock at what they
+    // cost the shop.
+    const cost = round2(
+      lineItems.reduce((sum, line) => sum + line.pieceQuantity * line.unitCost, 0),
+    );
+
+    await postSale(tx, {
+      id: created.id,
+      invoiceNumber: created.invoiceNumber,
+      customerId: created.customerId,
+      total,
+      taxAmount,
+      cost,
+      date: created.createdAt,
     });
 
     // The amount received at the counter is recorded as a payment, so the
@@ -226,7 +258,7 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
           direction: 'RECEIVE',
           amount: paidAmount,
           allocatedAmount: paidAmount,
-          method: 'CASH',
+          method: paymentMethod,
           saleId: created.id,
           customerId: created.customerId,
           userId,
@@ -237,6 +269,20 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
 
       await tx.paymentAllocation.create({
         data: { paymentId: payment.id, saleId: created.id, amount: paidAmount },
+      });
+
+      // The money that was received moves the cash or the bank of the shop.
+      await postPayment(tx, {
+        id: payment.id,
+        number: payment.number,
+        direction: 'RECEIVE',
+        amount: paidAmount,
+        method: paymentMethod,
+        customerId: created.customerId,
+        supplierId: null,
+        paidAt: payment.paidAt,
+        allocated: paidAmount,
+        unallocated: 0,
       });
     }
 
@@ -259,6 +305,11 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
         },
       });
     }
+
+    // The money the customer paid earlier is used on the oldest invoice that
+    // is still open. It is written in the same transaction as the sale, so
+    // the khata and the ledger can never disagree about it.
+    await applyAdvances(tx, 'CUSTOMER', created.customerId);
 
     // The balance of the customer is kept in the customer row, so it always
     // says the same as the sum of the open invoices.

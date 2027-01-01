@@ -5,11 +5,12 @@
  * and are validated once at boot. The application refuses to start with an
  * invalid configuration rather than failing later at runtime.
  */
-import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { assertTestDatabaseUrl } from '../lib/test-database.cjs';
+import { loadEnvironmentFiles, readEnvFile } from './environment-files.cjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -40,9 +41,35 @@ function findRepoRoot(start: string): string {
 const repoRoot = findRepoRoot(__dirname);
 const serverRoot = path.resolve(repoRoot, 'apps', 'server');
 
-// Load .env from the repo root first, then allow a server-local .env to override.
-loadEnv({ path: path.join(repoRoot, '.env') });
-loadEnv({ path: path.join(serverRoot, '.env'), override: true });
+// In test mode the values of the environment are protected: the test
+// bootstrap puts the URL of the test database into the environment, and the
+// `.env` of the shop cannot take it away again. In every other mode the
+// `.env` of the server wins, the way it always did.
+//
+// The mode is read from the environment and from the `.env` files, so a
+// project that sets `NODE_ENV=test` in its `.env` is protected as well.
+const fileNodeEnv =
+  readEnvFile(path.join(serverRoot, '.env')).NODE_ENV ??
+  readEnvFile(path.join(repoRoot, '.env')).NODE_ENV;
+const isTestMode = process.env.NODE_ENV === 'test' || fileNodeEnv === 'test';
+
+loadEnvironmentFiles({
+  repoRoot,
+  serverRoot,
+  protect: isTestMode ? ['DATABASE_URL', 'NODE_ENV'] : [],
+});
+
+// In test mode the server may only talk to a test database. The guard stops
+// the boot before a single query is sent to the database of the shop.
+if (process.env.NODE_ENV === 'test' && process.env.DATABASE_URL) {
+  try {
+    assertTestDatabaseUrl(process.env.DATABASE_URL);
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
 
 const booleanFromEnv = z
   .union([z.boolean(), z.string()])

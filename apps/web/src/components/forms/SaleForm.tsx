@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { Field, FormErrorBanner, SelectInput, TextArea, TextInput } from '@/components/ui/Form';
 import { ProductPicker } from './ProductPicker';
 import { formatCurrency } from '@/lib/format';
+import { PAYMENT_METHODS } from '@wholesale/constants';
 import type { Customer, Paginated, Product, Sale } from '@wholesale/types';
 
 interface SaleFormProps {
@@ -71,6 +72,7 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
   const [items, setItems] = useState<LineItem[]>([emptyLine()]);
   const [extraDiscount, setExtraDiscount] = useState('0');
   const [paidAmount, setPaidAmount] = useState('0');
+  const [paymentMethod, setPaymentMethod] = useState<string>('CASH');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -93,6 +95,7 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
     setItems([emptyLine()]);
     setExtraDiscount('0');
     setPaidAmount('0');
+    setPaymentMethod('CASH');
     setNotes('');
     setError(null);
     setFieldErrors({});
@@ -126,6 +129,7 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
         customerId: customerId || null,
         discount: Number(extraDiscount) || 0,
         paidAmount: Number(paidAmount) || 0,
+        paymentMethod,
         notes: notes.trim() || null,
         items: items
           .filter((item) => item.productId)
@@ -259,6 +263,20 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
               value={paidAmount}
               onChange={(event) => setPaidAmount(event.target.value)}
             />
+          </Field>
+
+          <Field label="Method" htmlFor="sale-method" error={errorFor('paymentMethod')}>
+            <SelectInput
+              id="sale-method"
+              value={paymentMethod}
+              onChange={(event) => setPaymentMethod(event.target.value)}
+            >
+              {PAYMENT_METHODS.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </SelectInput>
           </Field>
         </div>
 

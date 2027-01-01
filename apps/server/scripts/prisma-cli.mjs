@@ -7,9 +7,12 @@
  * `.env` of the repository root. Without this script every `prisma` command
  * fails with "Environment variable not found: DATABASE_URL".
  *
- * The script loads the root `.env`, adds the `DATABASE_URL` that is already in
- * the environment (an explicit value always wins) and then hands the command
- * over to the Prisma CLI.
+ * The script reads the `.env` of the repository root and the `.env` of the
+ * server. A `DATABASE_URL` that is already in the environment is kept, so the
+ * tests and the verification scripts can point the CLI at the test database
+ * without the `.env` of the shop taking it away again. In test mode the CLI
+ * refuses a URL that does not point at a database whose name ends with
+ * `_test`.
  *
  * Usage:
  *   node scripts/prisma-cli.mjs migrate deploy
@@ -21,6 +24,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import testDatabase from '../src/lib/test-database.cjs';
+import environmentFiles from '../src/config/environment-files.cjs';
+
+const { assertSafeDatabaseUrl } = testDatabase;
+const { loadEnvironmentFiles } = environmentFiles;
 
 const serverRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(serverRoot));
@@ -31,22 +39,42 @@ if (!existsSync(schemaPath)) {
   process.exit(1);
 }
 
-// The environment of the repository root, loaded without overwriting the
-// values that are already set.
-const { config: loadEnv } = await import('dotenv');
-const rootEnv = join(repoRoot, '.env');
-if (existsSync(rootEnv)) {
-  loadEnv({ path: rootEnv });
-}
-const serverEnv = join(serverRoot, '.env');
-if (existsSync(serverEnv)) {
-  loadEnv({ path: serverEnv, override: true });
+// A `DATABASE_URL` that is given explicitly always wins over the `.env`
+// files. That is what keeps the tests away from the database of the shop,
+// because the test bootstrap puts the URL of the test database into the
+// environment. It also keeps the backup engine safe: the temporary database
+// it restores into gets its own URL, and the `.env` of the shop must not
+// point the migrations at the shop database.
+//
+// The mode is read from the environment and from the `.env` files, so a
+// project that sets `NODE_ENV=test` in its `.env` is protected as well.
+const { readEnvFile } = environmentFiles;
+const fileNodeEnv =
+  readEnvFile(join(serverRoot, '.env')).NODE_ENV ?? readEnvFile(join(repoRoot, '.env')).NODE_ENV;
+const isTestMode = process.env.NODE_ENV === 'test' || fileNodeEnv === 'test';
+
+loadEnvironmentFiles({
+  repoRoot,
+  serverRoot,
+  protect: isTestMode ? ['DATABASE_URL', 'NODE_ENV'] : ['DATABASE_URL'],
+});
+
+// In test mode the CLI may only touch a test database. The temporary
+// databases of the backup engine are allowed too: they are created and
+// removed by the engine itself.
+if (isTestMode) {
+  try {
+    assertSafeDatabaseUrl(process.env.DATABASE_URL ?? '');
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 }
 
 if (!process.env.DATABASE_URL) {
   console.error('');
   console.error('[prisma] DATABASE_URL is not set.');
-  console.error(`[prisma] Copy .env.example to ${rootEnv} and set DATABASE_URL there.`);
+  console.error(`[prisma] Copy .env.example to ${join(repoRoot, '.env')} and set DATABASE_URL there.`);
   console.error('');
   process.exit(1);
 }

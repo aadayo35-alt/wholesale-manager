@@ -328,6 +328,22 @@ bun run test
 `wholesale_manager_test` before any module reads the configuration, and the
 suite deletes every row it created afterwards.
 
+### The guard of the test database
+
+The tests wipe their tables, so they must never be pointed at the database of
+the shop. Two things stop that from happening:
+
+1. The `.env` files cannot take the URL of the test database away. The value
+   of `DATABASE_URL` that is already in the environment wins over the
+   `.env` of the repository root and over the `.env` of the server, so an
+   `apps/server/.env` with the URL of the shop is harmless.
+2. The name of the database is asked from PostgreSQL before the first write.
+   A database whose name does not end with `_test` stops the suite, the test
+   setup and the browser checks immediately.
+
+The same guard is used by `bun run test:setup` and by the verification
+scripts under `scripts/verify/`.
+
 ## 10. Maintenance
 
 | Task             | Command                                                            |

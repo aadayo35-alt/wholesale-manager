@@ -206,6 +206,30 @@ export async function postPayment(tx: Tx, payment: PaymentPosting): Promise<void
 }
 
 /**
+ * Makes sure that a payment is written to the book.
+ *
+ * A payment that is used as an advance has to be in the book before the
+ * advance can be used on a bill: the money moves from the cash to the advance
+ * account first, and only then from the advance account to the bill. A
+ * payment that is already in the book is left alone, so the same payment is
+ * never written twice.
+ */
+export async function ensurePaymentPosted(tx: Tx, payment: PaymentPosting): Promise<void> {
+  const existing = await tx.journalEntry.findUnique({
+    where: {
+      sourceType_sourceId: {
+        sourceType: 'PAYMENT',
+        sourceId: sourceIdOf('PAYMENT', payment.id),
+      },
+    },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  await postPayment(tx, payment);
+}
+
+/**
  * Writes the entry of an advance that is used on a bill.
  *
  * The money does not move again: it only leaves the advance account and

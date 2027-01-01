@@ -14,6 +14,7 @@ import {
   averageCostAfterRemovingValue,
 } from './costing.js';
 import { syncInvoice } from './settlement.js';
+import { postAdvanceUnapplication, reverseSource, sourceIdOf } from './accounting-posting.service.js';
 import type { Prisma } from '@prisma/client';
 
 type Tx = Prisma.TransactionClient;
@@ -25,6 +26,9 @@ type Tx = Prisma.TransactionClient;
  * money is given back. A payment that also settles another invoice is kept
  * as it is: the part that pointed at this invoice simply stops counting,
  * because the invoice is cancelled.
+ *
+ * The ids of the payments that were reversed are returned, so the caller can
+ * undo their entries in the book as well.
  */
 async function reversePaymentsOfInvoice(
   tx: Tx,
@@ -32,7 +36,7 @@ async function reversePaymentsOfInvoice(
   invoiceId: string,
   fallbackReason: string,
   reason: string | null,
-): Promise<void> {
+): Promise<string[]> {
   const where = kind === 'SALE' ? { saleId: invoiceId } : { purchaseId: invoiceId };
 
   const payments = await tx.payment.findMany({
@@ -46,6 +50,7 @@ async function reversePaymentsOfInvoice(
     select: { id: true, allocations: { select: { saleId: true, purchaseId: true } } },
   });
 
+  const reversed: string[] = [];
   for (const payment of payments) {
     const touchesOnlyThisInvoice = payment.allocations.every((allocation) =>
       kind === 'SALE'
@@ -61,6 +66,90 @@ async function reversePaymentsOfInvoice(
         reversedAt: new Date(),
         reversalReason: reason ?? fallbackReason,
       },
+    });
+
+    reversed.push(payment.id);
+  }
+
+  return reversed;
+}
+
+/**
+ * Undoes the entries of the book that belong to a cancelled invoice.
+ *
+ * Nothing is ever deleted from the book: the entry of the invoice is undone
+ * by a reversing entry, the entries of the payments that were given back are
+ * undone as well, and the money of an advance that was used on the invoice
+ * goes back to the advance account of the party.
+ */
+async function reverseInvoiceEntries(
+  tx: Tx,
+  kind: 'SALE' | 'PURCHASE',
+  invoiceId: string,
+  partyId: string | null,
+  reversedPaymentIds: string[],
+  memo: string,
+): Promise<void> {
+  // The entry of the invoice itself.
+  await reverseSource(tx, kind, sourceIdOf(kind, invoiceId), memo);
+
+  // The entries of the payments that were given back with the invoice.
+  for (const paymentId of reversedPaymentIds) {
+    await reverseSource(tx, 'PAYMENT', sourceIdOf('PAYMENT', paymentId), memo);
+  }
+
+  // The money that was used on the invoice.
+  const allocations = await tx.paymentAllocation.findMany({
+    where: kind === 'SALE' ? { saleId: invoiceId } : { purchaseId: invoiceId },
+    select: {
+      id: true,
+      amount: true,
+      payment: { select: { id: true, reversedAt: true } },
+    },
+  });
+
+  for (const allocation of allocations) {
+    const applied = await tx.journalEntry.findUnique({
+      where: {
+        sourceType_sourceId: {
+          sourceType: 'ALLOCATION',
+          sourceId: sourceIdOf('ALLOCATION', allocation.id),
+        },
+      },
+      select: { id: true },
+    });
+
+    if (applied) {
+      // The advance was used on this invoice, so the money goes back to the
+      // advance account of the party.
+      await reverseSource(tx, 'ALLOCATION', sourceIdOf('ALLOCATION', allocation.id), memo);
+      continue;
+    }
+
+    // The money was not used through an advance, so it sits in the entry of
+    // the payment. When the payment was given back, that entry is already
+    // undone; when the payment was kept, the money goes back to being an
+    // advance of the party.
+    if (allocation.payment.reversedAt) continue;
+
+    const paymentPosted = await tx.journalEntry.findUnique({
+      where: {
+        sourceType_sourceId: {
+          sourceType: 'PAYMENT',
+          sourceId: sourceIdOf('PAYMENT', allocation.payment.id),
+        },
+      },
+      select: { id: true },
+    });
+    if (!paymentPosted) continue;
+
+    await postAdvanceUnapplication(tx, {
+      allocationId: allocation.id,
+      kind: kind === 'SALE' ? 'CUSTOMER' : 'SUPPLIER',
+      partyId,
+      amount: Number(allocation.amount),
+      date: new Date(),
+      memo,
     });
   }
 }
@@ -128,7 +217,24 @@ export async function cancelSale(
     // deleted, so the money trail stays whole. A payment that also settles
     // another invoice is kept; the part that pointed at this invoice simply
     // stops counting.
-    await reversePaymentsOfInvoice(tx, 'SALE', sale.id, `Invoice ${sale.invoiceNumber} cancelled`, reason);
+    const reversedPayments = await reversePaymentsOfInvoice(
+      tx,
+      'SALE',
+      sale.id,
+      `Invoice ${sale.invoiceNumber} cancelled`,
+      reason,
+    );
+
+    // The book is undone with the invoice, in the same transaction.
+    await reverseInvoiceEntries(
+      tx,
+      'SALE',
+      sale.id,
+      sale.customerId,
+      reversedPayments,
+      `Invoice ${sale.invoiceNumber} cancelled`,
+    );
+
 
     await tx.sale.update({
       where: { id: sale.id },

@@ -15,16 +15,11 @@
  */
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import testDatabase from '../src/lib/test-database.cjs';
+
+const { assertConnectedTestDatabase } = testDatabase;
 
 const prisma = new PrismaClient();
-
-const ALLOWED_DATABASE = 'wholesale_manager_test';
-
-/** The name of the database the script is pointed at. */
-async function currentDatabaseName() {
-  const rows = await prisma.$queryRawUnsafe('SELECT current_database() AS name');
-  return rows[0]?.name ?? '';
-}
 
 /** Empties every table of the verification database. */
 async function emptyDatabase() {
@@ -40,14 +35,9 @@ async function emptyDatabase() {
 }
 
 async function main() {
-  const database = await currentDatabaseName();
-  if (database !== ALLOWED_DATABASE) {
-    console.error(
-      `[fixtures] Refusing to run: the database is "${database}", but only "${ALLOWED_DATABASE}" is allowed.`,
-    );
-    process.exitCode = 1;
-    return;
-  }
+  // The guard refuses to write when the server is not connected to a database
+  // whose name ends with `_test`.
+  const database = await assertConnectedTestDatabase(prisma);
 
   await emptyDatabase();
 
@@ -235,7 +225,7 @@ async function main() {
     await prisma.stockMovement.create({ data: { ...movement, userId: admin.id } });
   }
 
-  console.log(`[fixtures] ${ALLOWED_DATABASE} is ready (shop ${shop.name})`);
+  console.log(`[fixtures] ${database} is ready (shop ${shop.name})`);
 }
 
 try {

@@ -15,6 +15,7 @@
  */
 import type { Prisma } from '@prisma/client';
 import { balanceOf, paymentStatusOf } from './invoice-balance.js';
+import { round2 } from './accounting.service.js';
 
 export type Tx = Prisma.TransactionClient;
 
@@ -341,21 +342,3 @@ export async function syncPartyBalance(
   });
 }
 
-  const supplier = await tx.supplier.findUnique({
-    where: { id: partyId },
-    select: { openingBalance: true },
-  });
-  if (!supplier) return;
-
-  const aggregate = await tx.purchase.aggregate({
-    where: { supplierId: partyId, status: 'COMPLETED' },
-    _sum: { balance: true },
-  });
-
-  await tx.supplier.update({
-    where: { id: partyId },
-    data: {
-      balance: Number(supplier.openingBalance) + Number(aggregate._sum.balance ?? 0),
-    },
-  });
-}

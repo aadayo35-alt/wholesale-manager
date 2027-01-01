@@ -31,6 +31,7 @@ export async function listCustomers(): Promise<Customer[]> {
     address: customer.address,
     openingBalance: Number(customer.openingBalance),
     balance: Number(customer.balance),
+    advanceBalance: Number(customer.advanceBalance),
     isActive: customer.isActive,
     createdAt: customer.createdAt.toISOString(),
   }));
@@ -64,6 +65,7 @@ export async function createCustomer(input: {
     address: customer.address,
     openingBalance: Number(customer.openingBalance),
     balance: Number(customer.balance),
+    advanceBalance: Number(customer.advanceBalance),
     isActive: customer.isActive,
     createdAt: customer.createdAt.toISOString(),
   };
@@ -90,6 +92,7 @@ export async function listSuppliers(): Promise<Supplier[]> {
     address: supplier.address,
     openingBalance: Number(supplier.openingBalance),
     balance: Number(supplier.balance),
+    advanceBalance: Number(supplier.advanceBalance),
     isActive: supplier.isActive,
     createdAt: supplier.createdAt.toISOString(),
   }));
@@ -123,6 +126,7 @@ export async function createSupplier(input: {
     address: supplier.address,
     openingBalance: Number(supplier.openingBalance),
     balance: Number(supplier.balance),
+    advanceBalance: Number(supplier.advanceBalance),
     isActive: supplier.isActive,
     createdAt: supplier.createdAt.toISOString(),
   };
@@ -139,6 +143,7 @@ export async function getCustomer(id: string): Promise<Customer> {
     address: customer.address,
     openingBalance: Number(customer.openingBalance),
     balance: Number(customer.balance),
+    advanceBalance: Number(customer.advanceBalance),
     isActive: customer.isActive,
     createdAt: customer.createdAt.toISOString(),
   };
@@ -211,6 +216,7 @@ export async function updateSupplier(
     address: supplier.address,
     openingBalance: Number(supplier.openingBalance),
     balance: Number(supplier.balance),
+    advanceBalance: Number(supplier.advanceBalance),
     isActive: supplier.isActive,
     createdAt: supplier.createdAt.toISOString(),
   };

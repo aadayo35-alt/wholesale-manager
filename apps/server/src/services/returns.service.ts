@@ -9,20 +9,25 @@ import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
 import { balanceOf, paymentStatusOf } from './invoice-balance.js';
+import {
+  averageCostAfterAddingValue,
+  averageCostAfterRemovingValue,
+  piecesOf,
+} from './costing.js';
 import type { PurchaseReturn, PurchaseReturnItem, SaleReturn, SaleReturnItem } from '@wholesale/types';
 
 export interface SaleReturnInput {
   saleId: string;
   customerId?: string | null;
   notes?: string | null;
-  items: { productId: string; quantity: number; unitPrice: number }[];
+  items: { productId: string; quantity: number; unitLabel?: string; unitPrice: number }[];
 }
 
 export interface PurchaseReturnInput {
   purchaseId: string;
   supplierId?: string | null;
   notes?: string | null;
-  items: { productId: string; quantity: number; unitCost: number }[];
+  items: { productId: string; quantity: number; unitLabel?: string; unitCost: number }[];
 }
 
 async function nextReturnNumber(prefix: string): Promise<string> {
@@ -53,11 +58,38 @@ async function nextPurchaseReturnNumber(): Promise<string> {
 
 /** The quantity of a product that was already returned against an invoice. */
 function returnedQuantityOf(
-  grouped: { productId: string; _sum?: { quantity?: number | null } }[],
+  grouped: { productId: string; _sum?: { pieceQuantity?: number | null } }[],
   productId: string,
 ): number {
   const entry = grouped.find((candidate) => candidate.productId === productId);
-  return entry ? Number(entry._sum?.quantity ?? 0) : 0;
+  return entry ? Number(entry._sum?.pieceQuantity ?? 0) : 0;
+}
+
+/** The pieces of an invoice line that were not returned yet. */
+function remainingReturnablePieces(
+  item: { productId: string; pieceQuantity: number },
+  alreadyReturned: { productId: string; _sum?: { pieceQuantity?: number | null } }[],
+): number {
+  return Math.max(0, item.pieceQuantity - returnedQuantityOf(alreadyReturned, item.productId));
+}
+
+/**
+ * The price of one piece of an invoice line, without the tax.
+ *
+ * The invoice line may have been written in cartons, so the price of the
+ * whole line is spread over its pieces.
+ */
+function netPerPieceOf(item: {
+  quantity: number;
+  pieceQuantity: number;
+  unitPrice?: unknown;
+  unitCost?: unknown;
+  discount?: unknown;
+}): number {
+  if (item.pieceQuantity <= 0) return 0;
+  const price = item.unitPrice ?? item.unitCost ?? 0;
+  const net = Number(price) * item.quantity - Number(item.discount ?? 0);
+  return net / item.pieceQuantity;
 }
 
 /**
@@ -161,14 +193,41 @@ export async function createSaleReturn(
   const alreadyReturned = await prisma.saleReturnItem.groupBy({
     by: ['productId'],
     where: { return: { saleId: input.saleId } },
-    _sum: { quantity: true },
+    _sum: { pieceQuantity: true },
+  });
+
+  // The returned quantity is counted in pieces, because that is what goes
+  // back into the stock.
+  const lines = input.items.map((item) => {
+    const product = products.find((candidate) => candidate.id === item.productId)!;
+    const saleItem = sale.items.find((candidate) => candidate.productId === item.productId);
+
+    const pieceQuantity = piecesOf(
+      item.quantity,
+      item.unitLabel ?? 'PIECE',
+      product.packSize,
+      product.packUnit,
+    );
+
+    // The value of the returned goods comes from the invoice line, so the
+    // customer is credited with exactly what they were charged.
+    const pricePerPiece = saleItem ? netPerPieceOf(saleItem) : item.unitPrice;
+    const taxRate = saleItem ? Number(saleItem.taxRate) : Number(product.taxRate);
+
+    // The cost basis is separate from the price: the goods go back into the
+    // stock with the cost they had, not with the price they were sold for.
+    const costPerPiece = saleItem
+      ? Number(saleItem.unitCost)
+      : Number(product.avgCost);
+
+    return { item, product, saleItem, pieceQuantity, pricePerPiece, costPerPiece, taxRate };
   });
 
   assertReturnableQuantities(
-    input.items,
+    lines.map((line) => ({ productId: line.item.productId, quantity: line.pieceQuantity })),
     sale.items.map((item) => ({
       productId: item.productId,
-      quantity: item.quantity - returnedQuantityOf(alreadyReturned, item.productId),
+      quantity: remainingReturnablePieces(item, alreadyReturned),
     })),
   );
 
@@ -178,17 +237,17 @@ export async function createSaleReturn(
     let subtotal = 0;
     let taxAmount = 0;
 
-    const lineItems = input.items.map((item) => {
-      const product = products.find((candidate) => candidate.id === item.productId)!;
-      const net = item.quantity * item.unitPrice;
-      const tax = (net * Number(product.taxRate)) / 100;
+    const lineItems = lines.map(({ item, pieceQuantity, pricePerPiece, taxRate }) => {
+      const net = pieceQuantity * pricePerPiece;
+      const tax = (net * taxRate) / 100;
       subtotal += net;
       taxAmount += tax;
       return {
         productId: item.productId,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        taxRate: Number(product.taxRate),
+        quantity: pieceQuantity,
+        pieceQuantity,
+        unitPrice: pricePerPiece,
+        taxRate,
         total: net + tax,
       };
     });
@@ -239,19 +298,30 @@ export async function createSaleReturn(
     });
 
     // Returned goods go back into the inventory.
-    for (const item of input.items) {
+    for (const line of lines) {
+      const product = await tx.product.findUnique({ where: { id: line.item.productId } });
       const updated = await tx.product.update({
-        where: { id: item.productId },
-        data: { stockQuantity: { increment: item.quantity } },
+        where: { id: line.item.productId },
+        data: { stockQuantity: { increment: line.pieceQuantity } },
         select: { stockQuantity: true },
       });
 
+      // The goods come back with the cost they were sold for, so the average
+      // cost of the stock is worked out again.
+      const avgCost = averageCostAfterAddingValue(
+        product?.stockQuantity ?? 0,
+        Number(product?.avgCost ?? 0),
+        line.pieceQuantity,
+        line.pieceQuantity * line.costPerPiece,
+      );
+      await tx.product.update({ where: { id: line.item.productId }, data: { avgCost } });
+
       await tx.stockMovement.create({
         data: {
-          productId: item.productId,
+          productId: line.item.productId,
           userId,
           type: 'SALE_RETURN',
-          quantity: item.quantity,
+          quantity: line.pieceQuantity,
           balanceAfter: updated.stockQuantity,
           reference: number,
           notes: 'Sale return',
@@ -370,9 +440,15 @@ export async function createPurchaseReturn(
   // Goods can only be returned if they are actually in stock.
   for (const item of input.items) {
     const product = products.find((candidate) => candidate.id === item.productId)!;
-    if (product.stockQuantity < item.quantity) {
+    const pieceQuantity = piecesOf(
+      item.quantity,
+      item.unitLabel ?? 'PIECE',
+      product.packSize,
+      product.packUnit,
+    );
+    if (product.stockQuantity < pieceQuantity) {
       throw AppError.conflict(
-        `Cannot return ${item.quantity} units of ${product.name} (only ${product.stockQuantity} in stock)`,
+        `Cannot return ${pieceQuantity} pieces of ${product.name} (only ${product.stockQuantity} in stock)`,
       );
     }
   }
@@ -388,14 +464,34 @@ export async function createPurchaseReturn(
   const alreadyReturned = await prisma.purchaseReturnItem.groupBy({
     by: ['productId'],
     where: { return: { purchaseId: input.purchaseId } },
-    _sum: { quantity: true },
+    _sum: { pieceQuantity: true },
+  });
+
+  // The returned quantity is counted in pieces, because that is what leaves
+  // the stock.
+  const lines = input.items.map((item) => {
+    const product = products.find((candidate) => candidate.id === item.productId)!;
+    const purchaseItem = purchase.items.find((candidate) => candidate.productId === item.productId);
+
+    const pieceQuantity = piecesOf(
+      item.quantity,
+      item.unitLabel ?? 'PIECE',
+      product.packSize,
+      product.packUnit,
+    );
+
+    // The value comes from the bill, so the supplier is credited with
+    // exactly what was paid for the goods.
+    const costPerPiece = purchaseItem ? netPerPieceOf(purchaseItem) : item.unitCost;
+
+    return { item, product, pieceQuantity, costPerPiece };
   });
 
   assertReturnableQuantities(
-    input.items,
+    lines.map((line) => ({ productId: line.item.productId, quantity: line.pieceQuantity })),
     purchase.items.map((item) => ({
       productId: item.productId,
-      quantity: item.quantity - returnedQuantityOf(alreadyReturned, item.productId),
+      quantity: remainingReturnablePieces(item, alreadyReturned),
     })),
   );
 
@@ -404,13 +500,14 @@ export async function createPurchaseReturn(
   const created = await prisma.$transaction(async (tx) => {
     let subtotal = 0;
 
-    const lineItems = input.items.map((item) => {
-      const total = item.quantity * item.unitCost;
+    const lineItems = lines.map(({ item, pieceQuantity, costPerPiece }) => {
+      const total = pieceQuantity * costPerPiece;
       subtotal += total;
       return {
         productId: item.productId,
-        quantity: item.quantity,
-        unitCost: item.unitCost,
+        quantity: pieceQuantity,
+        pieceQuantity,
+        unitCost: costPerPiece,
         total,
       };
     });
@@ -455,19 +552,30 @@ export async function createPurchaseReturn(
       },
     });
 
-    for (const item of input.items) {
+    for (const line of lines) {
+      const product = await tx.product.findUnique({ where: { id: line.item.productId } });
       const updated = await tx.product.update({
-        where: { id: item.productId },
-        data: { stockQuantity: { decrement: item.quantity } },
+        where: { id: line.item.productId },
+        data: { stockQuantity: { decrement: line.pieceQuantity } },
         select: { stockQuantity: true },
       });
 
+      // The goods leave the stock with the cost they were bought for, so the
+      // average cost of what stays is worked out again.
+      const avgCost = averageCostAfterRemovingValue(
+        product?.stockQuantity ?? 0,
+        Number(product?.avgCost ?? 0),
+        line.pieceQuantity,
+        line.pieceQuantity * line.costPerPiece,
+      );
+      await tx.product.update({ where: { id: line.item.productId }, data: { avgCost } });
+
       await tx.stockMovement.create({
         data: {
-          productId: item.productId,
+          productId: line.item.productId,
           userId,
           type: 'PURCHASE_RETURN',
-          quantity: -item.quantity,
+          quantity: -line.pieceQuantity,
           balanceAfter: updated.stockQuantity,
           reference: number,
           notes: 'Purchase return',

@@ -8,6 +8,7 @@
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
+import { averageCostAfterRemoval, weightedAverageCost } from './costing.js';
 import type { StockAdjustmentReason, StockAdjustmentType } from '@wholesale/constants';
 import type { StockAdjustment } from '@wholesale/types';
 
@@ -16,6 +17,8 @@ export interface StockAdjustmentInput {
   type: StockAdjustmentType;
   quantity: number;
   reason: StockAdjustmentReason;
+  /** The cost of one piece when stock is added. */
+  unitCost?: number | null;
   notes?: string | null;
 }
 
@@ -40,6 +43,7 @@ function mapAdjustment(adjustment: {
   quantity: number;
   balanceAfter: number;
   reason: string;
+  unitCost: unknown;
   notes: string | null;
   createdAt: Date;
   product: { name: string; sku: string };
@@ -54,6 +58,7 @@ function mapAdjustment(adjustment: {
     quantity: adjustment.quantity,
     balanceAfter: adjustment.balanceAfter,
     reason: adjustment.reason as StockAdjustmentReason,
+    unitCost: Number(adjustment.unitCost),
     notes: adjustment.notes,
     createdAt: adjustment.createdAt.toISOString(),
   };
@@ -130,6 +135,29 @@ export async function createStockAdjustment(
       select: { stockQuantity: true },
     });
 
+    // The average cost follows the stock. Goods that are added are taken at
+    // the given cost (or at the purchase price of the product), goods that are
+    // removed leave the average of what stays the same. A recount only says
+    // how many pieces are there, not what they cost, so the average cost is
+    // kept as it is.
+    let avgCost = Number(product.avgCost);
+    if (input.type === 'ADD' && delta > 0) {
+      const costPerPiece = input.unitCost && input.unitCost > 0
+        ? input.unitCost
+        : Number(product.purchasePrice);
+      avgCost = weightedAverageCost(
+        currentStock,
+        Number(product.avgCost),
+        delta,
+        costPerPiece,
+      );
+    } else if (input.type === 'SUBTRACT' && delta < 0) {
+      avgCost = averageCostAfterRemoval(currentStock, Number(product.avgCost), -delta);
+    }
+    // A recount that empties the stock leaves no cost behind.
+    if (balanceAfter <= 0) avgCost = 0;
+    await tx.product.update({ where: { id: product.id }, data: { avgCost } });
+
     await tx.stockMovement.create({
       data: {
         productId: product.id,
@@ -151,6 +179,7 @@ export async function createStockAdjustment(
         quantity: input.quantity,
         balanceAfter: updated.stockQuantity,
         reason: input.reason,
+        unitCost: input.unitCost && input.unitCost > 0 ? input.unitCost : 0,
         notes: input.notes ?? null,
       },
     });

@@ -32,10 +32,11 @@ interface ApiResponse<T> {
 
 async function call<T = any>(
   path: string,
-  options: { method?: string; body?: unknown; auth?: boolean } = {},
+  options: { method?: string; body?: unknown; auth?: boolean; token?: string | null } = {},
 ): Promise<ApiResponse<T>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`;
+  const authToken = options.token === undefined ? token : options.token;
+  if (options.auth !== false && authToken) headers.Authorization = `Bearer ${authToken}`;
 
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? 'GET',
@@ -634,8 +635,15 @@ describe('Returns', () => {
   });
 
   test('records a sale return and puts the stock back', async () => {
-    const sales = await call('/sales');
-    const sale = sales.body.data.items[0];
+    // A fresh invoice, so the value of the returned goods is known.
+    const created = await call('/sales', {
+      method: 'POST',
+      body: {
+        customerId,
+        items: [{ productId, quantity: 3, unitPrice: 75, discount: 0 }],
+      },
+    });
+    expect(created.status).toBe(201);
 
     const before = await call(`/products/${productId}`);
     const stockBefore = before.body.data.stockQuantity;
@@ -643,7 +651,7 @@ describe('Returns', () => {
     const response = await call('/sale-returns', {
       method: 'POST',
       body: {
-        saleId: sale.id,
+        saleId: created.body.data.id,
         customerId,
         items: [{ productId, quantity: 1, unitPrice: 75 }],
       },
@@ -820,5 +828,508 @@ describe('Reports', () => {
   test('rejects an unknown report type', async () => {
     const response = await call('/reports?type=UNKNOWN');
     expect(response.status).toBe(400);
+  });
+});
+
+describe('Phase 1 - units, average cost and cancellation', () => {
+  test('a packed sale takes the pieces out of the stock', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-CARTON',
+        name: 'Packed Soda',
+        unit: 'PIECE',
+        packSize: 24,
+        packUnit: 'CARTON',
+        purchasePrice: 10,
+        salePrice: 15,
+        stockQuantity: 48,
+        reorderLevel: 0,
+      },
+    });
+    expect(product.status).toBe(201);
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { items: { pieceQuantity: number; unitLabel: string }[] } }>(
+      '/sales',
+      {
+        method: 'POST',
+        body: {
+          items: [{ productId: id, quantity: 2, unitLabel: 'CARTON', unitPrice: 300 }],
+        },
+      },
+    );
+    expect(sale.status).toBe(201);
+    expect(sale.body.data.items[0]!.pieceQuantity).toBe(48);
+    expect(sale.body.data.items[0]!.unitLabel).toBe('CARTON');
+
+    const after = await call<{ data: { stockQuantity: number } }>(`/products/${id}`);
+    expect(after.body.data.stockQuantity).toBe(0);
+  });
+
+  test('a packed purchase adds the pieces to the stock', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-DOZEN',
+        name: 'Packed Eggs',
+        unit: 'PIECE',
+        packSize: 12,
+        packUnit: 'DOZEN',
+        purchasePrice: 5,
+        salePrice: 8,
+        stockQuantity: 0,
+        reorderLevel: 0,
+      },
+    });
+    expect(product.status).toBe(201);
+    const id = product.body.data.id;
+
+    const purchase = await call('/purchases', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 3, unitLabel: 'DOZEN', unitCost: 60 }] },
+    });
+    expect(purchase.status).toBe(201);
+
+    const after = await call<{ data: { stockQuantity: number } }>(`/products/${id}`);
+    expect(after.body.data.stockQuantity).toBe(36);
+  });
+
+  test('a purchase moves the average cost of the product', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-AVG',
+        name: 'Average Cost Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    expect(product.status).toBe(201);
+    const id = product.body.data.id;
+
+    const first = await call<{ data: { avgCost: number } }>(`/products/${id}`);
+    expect(first.body.data.avgCost).toBe(10);
+
+    const purchase = await call('/purchases', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 10, unitCost: 20 }] },
+    });
+    expect(purchase.status).toBe(201);
+
+    const after = await call<{ data: { avgCost: number; stockQuantity: number } }>(`/products/${id}`);
+    expect(after.body.data.avgCost).toBe(15);
+    expect(after.body.data.stockQuantity).toBe(20);
+  });
+
+  test('a sale remembers the cost of one piece on the invoice line', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-SNAPSHOT',
+        name: 'Snapshot Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 5,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 2, unitPrice: 20 }] },
+    });
+    expect(sale.status).toBe(201);
+
+    const detail = await call<{ data: { items: { unitCost: number }[] } }>(`/sales/${sale.body.data.id}`);
+    expect(detail.body.data.items[0]!.unitCost).toBe(10);
+  });
+
+  test('a cancelled invoice gives the stock back and is kept in the book', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-CANCEL',
+        name: 'Cancelled Invoice Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { paidAmount: 20, items: [{ productId: id, quantity: 3, unitPrice: 20 }] },
+    });
+    expect(sale.status).toBe(201);
+
+    const afterSale = await call<{ data: { stockQuantity: number } }>(`/products/${id}`);
+    expect(afterSale.body.data.stockQuantity).toBe(7);
+
+    const cancelled = await call<{ data: { status: string; balance: number; cancelReason: string } }>(
+      `/sales/${sale.body.data.id}/cancel`,
+      { method: 'POST', body: { reason: 'customer changed their mind' } },
+    );
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data.status).toBe('CANCELLED');
+    expect(cancelled.body.data.balance).toBe(0);
+    expect(cancelled.body.data.cancelReason).toBe('customer changed their mind');
+
+    const afterCancel = await call<{ data: { stockQuantity: number } }>(`/products/${id}`);
+    expect(afterCancel.body.data.stockQuantity).toBe(10);
+
+    const list = await call<{ data: { items: { id: string; cancelledAt: string | null }[] } }>('/sales');
+    const found = list.body.data.items.find((item) => item.id === sale.body.data.id);
+    expect(found).toBeDefined();
+    expect(found!.cancelledAt).toBeTruthy();
+  });
+
+  test('the payment of a cancelled invoice is reversed, not deleted', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-PAYMENT',
+        name: 'Payment Reversal Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { paidAmount: 40, items: [{ productId: id, quantity: 2, unitPrice: 20 }] },
+    });
+
+    await call(`/sales/${sale.body.data.id}/cancel`, { method: 'POST', body: { reason: 'test' } });
+
+    const payments = await call<{
+      data: { items: { reversedAt: string | null; reversalReason: string | null }[] };
+    }>('/payments?pageSize=50');
+    const payment = payments.body.data.items.find(
+      (item) => item.reversedAt !== null && item.reversalReason === 'test',
+    );
+    expect(payment).toBeDefined();
+  });
+
+  test('an invoice cannot be cancelled twice', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-TWICE',
+        name: 'Twice Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 5,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 1, unitPrice: 20 }] },
+    });
+
+    const first = await call(`/sales/${sale.body.data.id}/cancel`, { method: 'POST', body: {} });
+    expect(first.status).toBe(200);
+
+    const second = await call(`/sales/${sale.body.data.id}/cancel`, { method: 'POST', body: {} });
+    expect(second.status).toBe(409);
+  });
+
+  test('a cancelled purchase takes the stock out again', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-PURCHASE-CANCEL',
+        name: 'Purchase Cancel Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 0,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const purchase = await call<{ data: { id: string } }>('/purchases', {
+      method: 'POST',
+      body: { paidAmount: 30, items: [{ productId: id, quantity: 3, unitCost: 10 }] },
+    });
+    expect(purchase.status).toBe(201);
+
+    const afterPurchase = await call<{ data: { stockQuantity: number } }>(`/products/${id}`);
+    expect(afterPurchase.body.data.stockQuantity).toBe(3);
+
+    const cancelled = await call<{ data: { status: string; balance: number } }>(
+      `/purchases/${purchase.body.data.id}/cancel`,
+      { method: 'POST', body: { reason: 'wrong delivery' } },
+    );
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.data.balance).toBe(0);
+
+    const afterCancel = await call<{ data: { stockQuantity: number } }>(`/products/${id}`);
+    expect(afterCancel.body.data.stockQuantity).toBe(0);
+  });
+
+  test('a cancelled invoice is left out of the totals', async () => {
+    const before = await call<{ data: { stats: { key: string; value: number }[] } }>(
+      '/dashboard/summary',
+    );
+    const salesBefore = before.body.data.stats.find((stat) => stat.key === 'todaySales')?.value ?? 0;
+
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-TOTALS',
+        name: 'Totals Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { total: number } }>('/sales', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 2, unitPrice: 20 }] },
+    });
+    expect(sale.status).toBe(201);
+
+    const during = await call<{ data: { stats: { key: string; value: number }[] } }>(
+      '/dashboard/summary',
+    );
+    const salesDuring = during.body.data.stats.find((stat) => stat.key === 'todaySales')?.value ?? 0;
+    expect(salesDuring).toBe(salesBefore + 40);
+
+    await call(`/sales/${sale.body.data.id}/cancel`, { method: 'POST', body: { reason: 'test' } });
+
+    const after = await call<{ data: { stats: { key: string; value: number }[] } }>(
+      '/dashboard/summary',
+    );
+    const salesAfter = after.body.data.stats.find((stat) => stat.key === 'todaySales')?.value ?? 0;
+    expect(salesAfter).toBe(salesBefore);
+  });
+
+  test('a stock addition moves the average cost with the given cost of a piece', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-ADJ-COST',
+        name: 'Adjustment Cost Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    // 10 pieces at 10 plus 10 pieces at 20 makes an average of 15.
+    const response = await call('/adjustments', {
+      method: 'POST',
+      body: {
+        productId: id,
+        type: 'ADD',
+        quantity: 10,
+        reason: 'OPENING_STOCK',
+        unitCost: 20,
+      },
+    });
+    expect(response.status).toBe(201);
+
+    const after = await call<{ data: { avgCost: number; stockQuantity: number } }>(`/products/${id}`);
+    expect(after.body.data.stockQuantity).toBe(20);
+    expect(after.body.data.avgCost).toBe(15);
+  });
+
+  test('a stock subtraction keeps the average cost of what stays', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-ADJ-SUB',
+        name: 'Adjustment Subtraction Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 20,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const response = await call('/adjustments', {
+      method: 'POST',
+      body: { productId: id, type: 'SUBTRACT', quantity: 5, reason: 'DAMAGE' },
+    });
+    expect(response.status).toBe(201);
+
+    const after = await call<{ data: { avgCost: number; stockQuantity: number } }>(`/products/${id}`);
+    expect(after.body.data.stockQuantity).toBe(15);
+    expect(after.body.data.avgCost).toBe(10);
+  });
+
+  test('a recount keeps the average cost and clears it when the stock is empty', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-ADJ-SET',
+        name: 'Adjustment Recount Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const recounted = await call('/adjustments', {
+      method: 'POST',
+      body: { productId: id, type: 'SET', quantity: 8, reason: 'RECOUNT' },
+    });
+    expect(recounted.status).toBe(201);
+
+    const afterSet = await call<{ data: { avgCost: number; stockQuantity: number } }>(`/products/${id}`);
+    expect(afterSet.body.data.stockQuantity).toBe(8);
+    expect(afterSet.body.data.avgCost).toBe(10);
+
+    await call('/adjustments', {
+      method: 'POST',
+      body: { productId: id, type: 'SET', quantity: 0, reason: 'RECOUNT' },
+    });
+
+    const afterEmpty = await call<{ data: { avgCost: number } }>(`/products/${id}`);
+    expect(afterEmpty.body.data.avgCost).toBe(0);
+  });
+
+  test('a returned sale brings the goods back at their cost, not at the sale price', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-RETURN-COST',
+        name: 'Return Cost Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 50,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 2, unitPrice: 50 }] },
+    });
+    expect(sale.status).toBe(201);
+
+    const afterSale = await call<{ data: { avgCost: number; stockQuantity: number } }>(
+      `/products/${id}`,
+    );
+    expect(afterSale.body.data.stockQuantity).toBe(8);
+    expect(afterSale.body.data.avgCost).toBe(10);
+
+    const returned = await call('/sale-returns', {
+      method: 'POST',
+      body: { saleId: sale.body.data.id, items: [{ productId: id, quantity: 1, unitPrice: 50 }] },
+    });
+    expect(returned.status).toBe(201);
+
+    // The goods come back with their cost of 10, so the average cost stays 10.
+    const afterReturn = await call<{ data: { avgCost: number; stockQuantity: number } }>(
+      `/products/${id}`,
+    );
+    expect(afterReturn.body.data.stockQuantity).toBe(9);
+    expect(afterReturn.body.data.avgCost).toBe(10);
+  });
+
+  test('a cancelled invoice brings the goods back at their cost', async () => {
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-CANCEL-COST',
+        name: 'Cancel Cost Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 50,
+        stockQuantity: 10,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 2, unitPrice: 50 }] },
+    });
+
+    await call(`/sales/${sale.body.data.id}/cancel`, { method: 'POST', body: { reason: 'test' } });
+
+    const after = await call<{ data: { avgCost: number; stockQuantity: number } }>(`/products/${id}`);
+    expect(after.body.data.stockQuantity).toBe(10);
+    expect(after.body.data.avgCost).toBe(10);
+  });
+
+  test('a cashier may not cancel an invoice', async () => {
+    const email = `cashier-${randomUUID().slice(0, 8)}@wholesale.test`;
+    await prisma.user.create({
+      data: {
+        name: 'Phase 1 Cashier',
+        email,
+        passwordHash: await bcrypt.hash('CashierPass123!', 12),
+        role: 'CASHIER',
+      },
+    });
+
+    const login = await call<{ data: { token: string } }>('/auth/login', {
+      method: 'POST',
+      auth: false,
+      body: { email, password: 'CashierPass123!' },
+    });
+    expect(login.status).toBe(200);
+    const cashierToken = login.body.data.token;
+
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH1-ROLE',
+        name: 'Role Product',
+        unit: 'PIECE',
+        purchasePrice: 10,
+        salePrice: 20,
+        stockQuantity: 5,
+        reorderLevel: 0,
+      },
+    });
+    const id = product.body.data.id;
+
+    const sale = await call<{ data: { id: string } }>('/sales', {
+      method: 'POST',
+      body: { items: [{ productId: id, quantity: 1, unitPrice: 20 }] },
+    });
+
+    const response = await call(`/sales/${sale.body.data.id}/cancel`, {
+      method: 'POST',
+      body: {},
+      token: cashierToken,
+    });
+    expect(response.status).toBe(403);
   });
 });

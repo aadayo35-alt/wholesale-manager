@@ -104,8 +104,19 @@ model Product {
   description    String?
   categoryId     String?
   unit           String   @default("PIECE")
+  /// How many pieces one pack holds. A carton of 24 fiz drinks has a pack
+  /// size of 24, a dozen has 12. One means the product is only sold in
+  /// single pieces.
+  packSize       Int      @default(1)
+  /// The name of the pack ("CARTON", "DOZEN", ...). Only used when the pack
+  /// size is bigger than one.
+  packUnit       String?
   purchasePrice  Decimal  @default(0) @db.Decimal(14, 2)
   salePrice      Decimal  @default(0) @db.Decimal(14, 2)
+  /// The weighted average cost of one piece. It is kept up to date by the
+  /// purchases, so the profit of a sale is known even when the price of the
+  /// product has changed in the meantime.
+  avgCost        Decimal  @default(0) @db.Decimal(14, 4)
   taxRate        Decimal  @default(0) @db.Decimal(5, 2)
   stockQuantity  Int      @default(0)
   reorderLevel   Int      @default(0)
@@ -168,6 +179,11 @@ model Sale {
   userId        String?
   status        String   @default("COMPLETED")
   paymentStatus String   @default("UNPAID")
+  /// Set when the invoice is cancelled. The invoice stays in the book so the
+  /// history is not lost, but it is left out of every total and report.
+  cancelledAt   DateTime?
+  cancelledById String?
+  cancelReason  String?
   subtotal      Decimal  @default(0) @db.Decimal(14, 2)
   discount      Decimal  @default(0) @db.Decimal(14, 2)
   taxAmount     Decimal  @default(0) @db.Decimal(14, 2)
@@ -195,11 +211,21 @@ model SaleItem {
   id        String  @id @default(cuid())
   saleId    String
   productId String
+  /// The quantity the shopkeeper entered, in the unit they used ("2" for two
+  /// cartons). The money is calculated with this number.
   quantity  Int
+  /// The same quantity in pieces. This is the number that leaves the stock,
+  /// so the stock is always kept in pieces no matter which unit was used.
+  pieceQuantity Int @default(0)
+  /// The unit the quantity was entered in ("PIECE", "CARTON", ...).
+  unitLabel String @default("PIECE")
   unitPrice Decimal @db.Decimal(14, 2)
   discount  Decimal @default(0) @db.Decimal(14, 2)
   taxRate   Decimal @default(0) @db.Decimal(5, 2)
   total     Decimal @db.Decimal(14, 2)
+  /// The cost of one piece at the moment of the sale. It makes the profit of
+  /// the invoice known later on, even when the cost of the product changes.
+  unitCost  Decimal @default(0) @db.Decimal(14, 4)
 
   sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -215,6 +241,11 @@ model Purchase {
   userId          String?
   status          String   @default("COMPLETED")
   paymentStatus   String   @default("UNPAID")
+  /// Set when the purchase is cancelled. The record stays in the book, but the
+  /// stock it added is taken back and it is left out of every total.
+  cancelledAt     DateTime?
+  cancelledById   String?
+  cancelReason    String?
   subtotal        Decimal  @default(0) @db.Decimal(14, 2)
   total           Decimal  @default(0) @db.Decimal(14, 2)
   paidAmount        Decimal  @default(0) @db.Decimal(14, 2)
@@ -240,7 +271,13 @@ model PurchaseItem {
   id        String  @id @default(cuid())
   purchaseId String
   productId String
+  /// The quantity the shopkeeper entered, in the unit they used.
   quantity  Int
+  /// The same quantity in pieces. This is the number that is added to the
+  /// stock, so the stock is always kept in pieces.
+  pieceQuantity Int @default(0)
+  /// The unit the quantity was entered in ("PIECE", "CARTON", ...).
+  unitLabel String @default("PIECE")
   unitCost  Decimal @db.Decimal(14, 2)
   total     Decimal @db.Decimal(14, 2)
 
@@ -271,6 +308,11 @@ model Payment {
   method      String   @default("CASH")
   reference   String?
   notes       String?
+  /// Set when the payment is undone (the invoice it paid for was cancelled).
+  /// The payment stays in the book so the money trail is not broken, but it
+  /// is left out of every balance.
+  reversedAt  DateTime?
+  reversalReason String?
   paidAt      DateTime @default(now())
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -304,6 +346,10 @@ model StockAdjustment {
   quantity    Int
   balanceAfter Int
   reason      String
+  /// The cost of one piece. It is only needed when stock comes in without a
+  /// purchase - the opening stock for example - because it sets the average
+  /// cost of the product.
+  unitCost    Decimal  @default(0) @db.Decimal(14, 4)
   notes       String?
   createdAt   DateTime @default(now())
 
@@ -346,6 +392,8 @@ model SaleReturnItem {
   returnId  String
   productId String
   quantity  Int
+  /// The same quantity in pieces, so the stock is always kept in pieces.
+  pieceQuantity Int @default(0)
   unitPrice Decimal @db.Decimal(14, 2)
   taxRate   Decimal @default(0) @db.Decimal(5, 2)
   total     Decimal @db.Decimal(14, 2)
@@ -384,6 +432,8 @@ model PurchaseReturnItem {
   returnId  String
   productId String
   quantity  Int
+  /// The same quantity in pieces, so the stock is always kept in pieces.
+  pieceQuantity Int @default(0)
   unitCost  Decimal @db.Decimal(14, 2)
   total     Decimal @db.Decimal(14, 2)
 

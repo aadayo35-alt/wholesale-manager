@@ -33,6 +33,16 @@ export const UNITS = ['PIECE', 'PACKET', 'CARTON', 'KG', 'LITRE', 'BOX', 'DOZEN'
 
 export type Unit = (typeof UNITS)[number];
 
+/**
+ * The names a pack of a product can have.
+ *
+ * A pack holds more than one piece, so the shopkeeper can write "2 cartons"
+ * instead of counting the pieces.
+ */
+export const PACK_UNITS = ['CARTON', 'DOZEN', 'BOX', 'PACKET', 'BUNDLE', 'CRATE', 'BAG'] as const;
+
+export type PackUnit = (typeof PACK_UNITS)[number];
+
 /** Transaction statuses. */
 export const PAYMENT_STATUS = ['PAID', 'PARTIAL', 'UNPAID'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUS)[number];

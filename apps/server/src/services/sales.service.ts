@@ -6,6 +6,7 @@ import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
 import { balanceOf, paymentStatusOf } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
+import { piecesOf } from './costing.js';
 import type { PaymentStatus, SaleStatus } from '@wholesale/constants';
 import type { Sale, SaleItem } from '@wholesale/types';
 
@@ -14,7 +15,14 @@ export interface SaleInput {
   discount: number;
   paidAmount: number;
   notes?: string | null;
-  items: { productId: string; quantity: number; unitPrice: number; discount: number }[];
+  items: {
+    productId: string;
+    quantity: number;
+    /** The unit the quantity was entered in ("PIECE", "CARTON", ...). */
+    unitLabel?: string;
+    unitPrice: number;
+    discount: number;
+  }[];
 }
 
 async function nextInvoiceNumber(prefix: string): Promise<string> {
@@ -65,6 +73,8 @@ export async function listSales(options: { page: number; pageSize: number; searc
         customerName: sale.customer?.name ?? null,
         status: sale.status as SaleStatus,
         paymentStatus: sale.paymentStatus as PaymentStatus,
+        cancelledAt: sale.cancelledAt ? sale.cancelledAt.toISOString() : null,
+        cancelReason: sale.cancelReason,
         subtotal: Number(sale.subtotal),
         discount: Number(sale.discount),
         taxAmount: Number(sale.taxAmount),
@@ -98,10 +108,13 @@ export async function getSale(id: string): Promise<Sale> {
     productName: item.product.name,
     sku: item.product.sku,
     quantity: item.quantity,
+    pieceQuantity: item.pieceQuantity,
+    unitLabel: item.unitLabel,
     unitPrice: Number(item.unitPrice),
     discount: Number(item.discount),
     taxRate: Number(item.taxRate),
     total: Number(item.total),
+    unitCost: Number(item.unitCost),
   }));
 
   return {
@@ -111,6 +124,8 @@ export async function getSale(id: string): Promise<Sale> {
     customerName: sale.customer?.name ?? null,
     status: sale.status as SaleStatus,
     paymentStatus: sale.paymentStatus as PaymentStatus,
+    cancelledAt: sale.cancelledAt ? sale.cancelledAt.toISOString() : null,
+    cancelReason: sale.cancelReason,
     subtotal: Number(sale.subtotal),
     discount: Number(sale.discount),
     taxAmount: Number(sale.taxAmount),
@@ -133,15 +148,23 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
     throw AppError.badRequest('One or more selected products do not exist');
   }
 
-  for (const item of input.items) {
+  // The stock is kept in pieces, so the quantity the shopkeeper entered is
+  // converted before it is compared with the stock.
+  const lines = input.items.map((item) => {
     const product = products.find((candidate) => candidate.id === item.productId);
     if (!product) throw AppError.notFound(`Product ${item.productId} not found`);
-    if (product.stockQuantity < item.quantity) {
+
+    const unitLabel = item.unitLabel ?? 'PIECE';
+    const pieceQuantity = piecesOf(item.quantity, unitLabel, product.packSize, product.packUnit);
+
+    if (product.stockQuantity < pieceQuantity) {
       throw AppError.conflict(
-        `Insufficient stock for ${product.name} (available ${product.stockQuantity}, requested ${item.quantity})`,
+        `Insufficient stock for ${product.name} (available ${product.stockQuantity} pieces, requested ${pieceQuantity})`,
       );
     }
-  }
+
+    return { item, product, unitLabel, pieceQuantity };
+  });
 
   const shop = await prisma.shop.findFirst({ orderBy: { createdAt: 'asc' } });
   const invoiceNumber = await nextInvoiceNumber(shop?.invoicePrefix ?? 'INV');
@@ -150,8 +173,7 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
     let subtotal = 0;
     let taxAmount = 0;
 
-    const lineItems = input.items.map((item) => {
-      const product = products.find((candidate) => candidate.id === item.productId)!;
+    const lineItems = lines.map(({ item, product, unitLabel, pieceQuantity }) => {
       const gross = item.quantity * item.unitPrice;
       const net = gross - item.discount;
       const tax = (net * Number(product.taxRate)) / 100;
@@ -160,10 +182,15 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
       return {
         productId: item.productId,
         quantity: item.quantity,
+        pieceQuantity,
+        unitLabel,
         unitPrice: item.unitPrice,
         discount: item.discount,
         taxRate: Number(product.taxRate),
         total: net + tax,
+        // The cost of one piece is remembered, so the profit of the invoice
+        // is known later even when the price of the product changes.
+        unitCost: Number(product.avgCost),
       };
     });
 
@@ -207,10 +234,10 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
       });
     }
 
-    for (const item of input.items) {
+    for (const { item, product, pieceQuantity } of lines) {
       const updated = await tx.product.update({
         where: { id: item.productId },
-        data: { stockQuantity: { decrement: item.quantity } },
+        data: { stockQuantity: { decrement: pieceQuantity } },
         select: { stockQuantity: true },
       });
 
@@ -219,7 +246,7 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
           productId: item.productId,
           userId,
           type: 'SALE',
-          quantity: -item.quantity,
+          quantity: -pieceQuantity,
           balanceAfter: updated.stockQuantity,
           reference: invoiceNumber,
           notes: 'Sale',

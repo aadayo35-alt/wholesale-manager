@@ -38,6 +38,8 @@ function mapPayment(payment: {
   purchaseId: string | null;
   customerId: string | null;
   supplierId: string | null;
+  reversedAt: Date | null;
+  reversalReason: string | null;
   paidAt: Date;
   createdAt: Date;
   sale?: { invoiceNumber: string } | null;
@@ -61,6 +63,8 @@ function mapPayment(payment: {
     customerName: payment.customer?.name ?? null,
     supplierId: payment.supplierId,
     supplierName: payment.supplier?.name ?? null,
+    reversedAt: payment.reversedAt ? payment.reversedAt.toISOString() : null,
+    reversalReason: payment.reversalReason,
     paidAt: payment.paidAt.toISOString(),
     createdAt: payment.createdAt.toISOString(),
   };

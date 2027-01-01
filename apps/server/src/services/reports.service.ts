@@ -56,7 +56,7 @@ async function buildSalesReport(options: ReportOptions): Promise<ReportDefinitio
   // Only the item count is reported, so the item rows (and the joined product
   // rows behind them) are counted in the database instead of being loaded.
   const sales = await prisma.sale.findMany({
-    where: buildDateFilter(options.from, options.to),
+    where: { status: 'COMPLETED', ...buildDateFilter(options.from, options.to) },
     select: {
       createdAt: true,
       invoiceNumber: true,
@@ -108,7 +108,7 @@ async function buildSalesReport(options: ReportOptions): Promise<ReportDefinitio
 
 async function buildPurchasesReport(options: ReportOptions): Promise<ReportDefinition> {
   const purchases = await prisma.purchase.findMany({
-    where: buildDateFilter(options.from, options.to),
+    where: { status: 'COMPLETED', ...buildDateFilter(options.from, options.to) },
     select: {
       createdAt: true,
       referenceNumber: true,
@@ -162,6 +162,7 @@ async function buildInventoryReport(): Promise<ReportDefinition> {
       stockQuantity: true,
       reorderLevel: true,
       purchasePrice: true,
+      avgCost: true,
       salePrice: true,
       category: { select: { name: true } },
     },
@@ -176,8 +177,11 @@ async function buildInventoryReport(): Promise<ReportDefinition> {
     Stock: product.stockQuantity,
     ReorderLevel: product.reorderLevel,
     PurchasePrice: Number(product.purchasePrice),
+    AvgCost: Number(product.avgCost),
     SalePrice: Number(product.salePrice),
-    StockValue: Number(product.purchasePrice) * product.stockQuantity,
+    // The stock is valued at the weighted average cost, which is what the
+    // goods in the stock really cost.
+    StockValue: Number(product.avgCost) * product.stockQuantity,
     Status:
       product.stockQuantity === 0
         ? 'OUT OF STOCK'
@@ -195,7 +199,7 @@ async function buildInventoryReport(): Promise<ReportDefinition> {
   return {
     type: 'INVENTORY',
     title: REPORT_TITLES.INVENTORY,
-    columns: ['SKU', 'Product', 'Category', 'Unit', 'Stock', 'ReorderLevel', 'PurchasePrice', 'SalePrice', 'StockValue', 'Status'],
+    columns: ['SKU', 'Product', 'Category', 'Unit', 'Stock', 'ReorderLevel', 'PurchasePrice', 'AvgCost', 'SalePrice', 'StockValue', 'Status'],
     rows,
     totals,
     generatedAt: new Date().toISOString(),

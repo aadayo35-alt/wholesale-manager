@@ -27,8 +27,23 @@ interface LineItem {
   key: string;
   productId: string;
   quantity: string;
+  /** The unit the quantity is entered in ("PIECE" or the pack of the product). */
+  unitLabel: string;
   unitPrice: string;
   discount: string;
+}
+
+/**
+ * The price of one unit.
+ *
+ * The price of the product is the price of one piece, so a pack costs as
+ * many pieces as the pack holds.
+ */
+function priceOfUnit(product: Product, unitLabel: string): number {
+  if (unitLabel !== 'PIECE' && product.packSize > 1) {
+    return Number(product.salePrice) * product.packSize;
+  }
+  return Number(product.salePrice);
 }
 
 let lineCounter = 0;
@@ -38,7 +53,14 @@ function nextKey(): string {
 }
 
 function emptyLine(): LineItem {
-  return { key: nextKey(), productId: '', quantity: '1', unitPrice: '0', discount: '0' };
+  return {
+    key: nextKey(),
+    productId: '',
+    quantity: '1',
+    unitLabel: 'PIECE',
+    unitPrice: '0',
+    discount: '0',
+  };
 }
 
 export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
@@ -110,6 +132,7 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
           .map((item) => ({
             productId: item.productId,
             quantity: Number(item.quantity) || 0,
+            unitLabel: item.unitLabel,
             unitPrice: Number(item.unitPrice) || 0,
             discount: Number(item.discount) || 0,
           })),
@@ -137,12 +160,30 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
     setItems((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   };
 
-  /** Picking a product fills in its sale price by default. */
+  /**
+   * Picking a product fills in its sale price by default.
+   *
+   * A product that is sold in packs starts in the pack unit, and the price
+   * of one pack is the price of one piece times the size of the pack.
+   */
   const selectProduct = (key: string, productId: string): void => {
     const product = productsById.get(productId);
+    const packUnit = product && product.packSize > 1 && product.packUnit ? product.packUnit : null;
     updateItem(key, {
       productId,
-      unitPrice: product ? String(product.salePrice) : '0',
+      unitLabel: packUnit ?? 'PIECE',
+      unitPrice: product ? String(priceOfUnit(product, packUnit ?? 'PIECE')) : '0',
+    });
+  };
+
+  /** Changing the unit keeps the price of the line in step. */
+  const changeUnit = (key: string, unitLabel: string): void => {
+    const item = items.find((candidate) => candidate.key === key);
+    const product = item ? productsById.get(item.productId) : undefined;
+    const packUnit = product && product.packSize > 1 && product.packUnit ? product.packUnit : null;
+    updateItem(key, {
+      unitLabel,
+      unitPrice: product ? String(priceOfUnit(product, unitLabel)) : item?.unitPrice ?? '0',
     });
   };
 
@@ -261,7 +302,7 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
                     </button>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                     <Field label="Quantity" htmlFor={`qty-${item.key}`}>
                       <TextInput
                         id={`qty-${item.key}`}
@@ -274,6 +315,20 @@ export function SaleForm({ open, onClose, initialCustomerId }: SaleFormProps) {
                         disabled={!item.productId}
                       />
                     </Field>
+
+                    {product && product.packSize > 1 && product.packUnit ? (
+                      <Field label="Unit" htmlFor={`unit-${item.key}`}>
+                        <SelectInput
+                          id={`unit-${item.key}`}
+                          value={item.unitLabel}
+                          onChange={(event) => changeUnit(item.key, event.target.value)}
+                          disabled={!item.productId}
+                        >
+                          <option value="PIECE">PIECE</option>
+                          <option value={product.packUnit}>{product.packUnit}</option>
+                        </SelectInput>
+                      </Field>
+                    ) : null}
 
                     <Field label="Unit price" htmlFor={`price-${item.key}`}>
                       <TextInput

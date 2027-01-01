@@ -6,6 +6,7 @@ import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
 import { balanceOf, paymentStatusOf } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
+import { piecesOf, weightedAverageCost } from './costing.js';
 import type { PaymentStatus } from '@wholesale/constants';
 import type { Purchase, PurchaseItem } from '@wholesale/types';
 
@@ -13,7 +14,13 @@ export interface PurchaseInput {
   supplierId?: string | null;
   paidAmount: number;
   notes?: string | null;
-  items: { productId: string; quantity: number; unitCost: number }[];
+  items: {
+    productId: string;
+    quantity: number;
+    /** The unit the quantity was entered in ("PIECE", "CARTON", ...). */
+    unitLabel?: string;
+    unitCost: number;
+  }[];
 }
 
 async function nextReferenceNumber(prefix: string): Promise<string> {
@@ -61,6 +68,8 @@ export async function listPurchases(options: { page: number; pageSize: number; s
         supplierId: purchase.supplierId,
         supplierName: purchase.supplier?.name ?? null,
         paymentStatus: purchase.paymentStatus as PaymentStatus,
+        cancelledAt: purchase.cancelledAt ? purchase.cancelledAt.toISOString() : null,
+        cancelReason: purchase.cancelReason,
         subtotal: Number(purchase.subtotal),
         total: Number(purchase.total),
         paidAmount: Number(purchase.paidAmount),
@@ -92,6 +101,8 @@ export async function getPurchase(id: string): Promise<Purchase> {
     productName: item.product.name,
     sku: item.product.sku,
     quantity: item.quantity,
+    pieceQuantity: item.pieceQuantity,
+    unitLabel: item.unitLabel,
     unitCost: Number(item.unitCost),
     total: Number(item.total),
   }));
@@ -102,6 +113,8 @@ export async function getPurchase(id: string): Promise<Purchase> {
     supplierId: purchase.supplierId,
     supplierName: purchase.supplier?.name ?? null,
     paymentStatus: purchase.paymentStatus as PaymentStatus,
+    cancelledAt: purchase.cancelledAt ? purchase.cancelledAt.toISOString() : null,
+    cancelReason: purchase.cancelReason,
     subtotal: Number(purchase.subtotal),
     total: Number(purchase.total),
     paidAmount: Number(purchase.paidAmount),
@@ -128,15 +141,29 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
   const shop = await prisma.shop.findFirst({ orderBy: { createdAt: 'asc' } });
   const referenceNumber = await nextReferenceNumber(`PO${shop?.invoicePrefix ?? 'INV'}`);
 
+  // The stock is kept in pieces, so the quantity is converted before it is
+  // compared with the stock and before the cost is worked out.
+  const lines = input.items.map((item) => {
+    const product = products.find((candidate) => candidate.id === item.productId);
+    if (!product) throw AppError.notFound(`Product ${item.productId} not found`);
+
+    const unitLabel = item.unitLabel ?? 'PIECE';
+    const pieceQuantity = piecesOf(item.quantity, unitLabel, product.packSize, product.packUnit);
+
+    return { item, product, unitLabel, pieceQuantity };
+  });
+
   const purchase = await prisma.$transaction(async (tx) => {
     let subtotal = 0;
 
-    const lineItems = input.items.map((item) => {
+    const lineItems = lines.map(({ item, unitLabel, pieceQuantity }) => {
       const total = item.quantity * item.unitCost;
       subtotal += total;
       return {
         productId: item.productId,
         quantity: item.quantity,
+        pieceQuantity,
+        unitLabel,
         unitCost: item.unitCost,
         total,
       };
@@ -179,11 +206,28 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
       });
     }
 
-    for (const item of input.items) {
+    for (const { item, product, pieceQuantity } of lines) {
       const updated = await tx.product.update({
         where: { id: item.productId },
-        data: { stockQuantity: { increment: item.quantity } },
+        data: { stockQuantity: { increment: pieceQuantity } },
         select: { stockQuantity: true },
+      });
+
+      // The average cost of the product moves with the purchase: the goods
+      // that were already in the stock keep their old cost and the new goods
+      // bring the price that was paid for them.
+      const lineCost = item.quantity * item.unitCost;
+      const costPerPiece = pieceQuantity > 0 ? lineCost / pieceQuantity : 0;
+      const avgCost = weightedAverageCost(
+        product.stockQuantity,
+        Number(product.avgCost),
+        pieceQuantity,
+        costPerPiece,
+      );
+
+      await tx.product.update({
+        where: { id: item.productId },
+        data: { avgCost },
       });
 
       await tx.stockMovement.create({
@@ -191,7 +235,7 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
           productId: item.productId,
           userId,
           type: 'PURCHASE',
-          quantity: item.quantity,
+          quantity: pieceQuantity,
           balanceAfter: updated.stockQuantity,
           reference: referenceNumber,
           notes: 'Purchase received',

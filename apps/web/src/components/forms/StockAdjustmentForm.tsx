@@ -27,6 +27,7 @@ export function StockAdjustmentForm({ open, onClose, initialProductId }: StockAd
   const [type, setType] = useState<string>('ADD');
   const [quantity, setQuantity] = useState('');
   const [reason, setReason] = useState<string>('DAMAGE');
+  const [unitCost, setUnitCost] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
@@ -37,6 +38,7 @@ export function StockAdjustmentForm({ open, onClose, initialProductId }: StockAd
     setType('ADD');
     setQuantity('');
     setReason('DAMAGE');
+    setUnitCost('');
     setNotes('');
     setError(null);
     setFieldErrors({});
@@ -49,6 +51,7 @@ export function StockAdjustmentForm({ open, onClose, initialProductId }: StockAd
         type,
         quantity: Number(quantity) || 0,
         reason,
+        unitCost: Number(unitCost) || undefined,
         notes: notes.trim() || null,
       };
       return apiSendData<StockAdjustment>('/adjustments', 'POST', body);
@@ -145,6 +148,24 @@ export function StockAdjustmentForm({ open, onClose, initialProductId }: StockAd
             />
           </Field>
         </div>
+
+        {type === 'ADD' ? (
+          <Field
+            label="Cost of one piece"
+            htmlFor="adjustment-unit-cost"
+            hint="Leave empty to use the purchase price of the product."
+          >
+            <TextInput
+              id="adjustment-unit-cost"
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0"
+              value={unitCost}
+              onChange={(event) => setUnitCost(event.target.value)}
+            />
+          </Field>
+        ) : null}
 
         <Field label="Reason" htmlFor="adjustment-reason" required>
           <SelectInput

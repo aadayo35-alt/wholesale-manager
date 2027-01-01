@@ -70,6 +70,11 @@ export const productSchema = z.object({
   description: z.string().trim().max(1000).optional().nullable(),
   categoryId: z.string().cuid().optional().nullable(),
   unit: unitSchema,
+  /// How many pieces one pack holds. One means the product has no packs.
+  packSize: z.coerce.number().int('Pack size must be a whole number').min(1).max(100_000).optional().default(1),
+  /// The name of the pack ("CARTON", "DOZEN", ...). Only needed when the
+  /// pack size is bigger than one.
+  packUnit: z.string().trim().max(20).optional().nullable(),
   purchasePrice: z.coerce.number().min(0, 'Purchase price cannot be negative').max(1_000_000_000),
   salePrice: z.coerce.number().min(0, 'Sale price cannot be negative').max(1_000_000_000),
   taxRate: z.coerce.number().min(0).max(100).optional().default(0),
@@ -115,6 +120,8 @@ export const updateSupplierSchema = z.object({
 export const saleItemSchema = z.object({
   productId: z.string().cuid('Invalid product'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
+  /// The unit the quantity was entered in ("PIECE", "CARTON", ...).
+  unitLabel: z.string().trim().max(20).optional().default('PIECE'),
   unitPrice: z.coerce.number().min(0).max(1_000_000_000),
   discount: z.coerce.number().min(0).optional().default(0),
 });
@@ -130,6 +137,8 @@ export const createSaleSchema = z.object({
 export const purchaseItemSchema = z.object({
   productId: z.string().cuid('Invalid product'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
+  /// The unit the quantity was entered in ("PIECE", "CARTON", ...).
+  unitLabel: z.string().trim().max(20).optional().default('PIECE'),
   unitCost: z.coerce.number().min(0).max(1_000_000_000),
 });
 
@@ -156,6 +165,11 @@ export const shopProfileSchema = z.object({
   taxIdentifier: z.string().trim().max(60).optional().nullable(),
   invoicePrefix: z.string().trim().min(1).max(10),
   fiscalYearStartMonth: z.coerce.number().int().min(1).max(12),
+});
+
+/// The reason a sale or a purchase is cancelled.
+export const cancelSchema = z.object({
+  reason: z.string().trim().max(500).optional().nullable(),
 });
 
 export const listQuerySchema = z.object({
@@ -247,6 +261,9 @@ export const createStockAdjustmentSchema = z
     type: stockAdjustmentTypeSchema,
     quantity: z.coerce.number().int('Quantity must be a whole number').min(0),
     reason: stockAdjustmentReasonSchema,
+    /// The cost of one piece, only asked for when stock is added. It moves the
+    /// average cost of the product.
+    unitCost: z.coerce.number().min(0).max(1_000_000_000).optional(),
     notes: z.string().trim().max(1000).optional().nullable(),
   })
   .superRefine((value, ctx) => {
@@ -262,6 +279,8 @@ export const createStockAdjustmentSchema = z
 export const saleReturnItemSchema = z.object({
   productId: z.string().cuid('Invalid product'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
+  /// The unit the quantity was entered in ("PIECE", "CARTON", ...).
+  unitLabel: z.string().trim().max(20).optional().default('PIECE'),
   unitPrice: z.coerce.number().min(0).max(1_000_000_000),
 });
 
@@ -277,6 +296,8 @@ export const createSaleReturnSchema = z.object({
 export const purchaseReturnItemSchema = z.object({
   productId: z.string().cuid('Invalid product'),
   quantity: z.coerce.number().positive('Quantity must be greater than zero').max(1_000_000),
+  /// The unit the quantity was entered in ("PIECE", "CARTON", ...).
+  unitLabel: z.string().trim().max(20).optional().default('PIECE'),
   unitCost: z.coerce.number().min(0).max(1_000_000_000),
 });
 
@@ -319,3 +340,4 @@ export type CreateSaleReturnInput = z.infer<typeof createSaleReturnSchema>;
 export type CreatePurchaseReturnInput = z.infer<typeof createPurchaseReturnSchema>;
 export type LedgerQuery = z.infer<typeof ledgerQuerySchema>;
 export type ReportQuery = z.infer<typeof reportQuerySchema>;
+export type CancelInput = z.infer<typeof cancelSchema>;

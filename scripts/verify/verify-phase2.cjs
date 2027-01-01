@@ -348,7 +348,7 @@ async function setInput(page, selector, value) {
   bodyText = await page.$eval('body', (el) => el.innerText);
   check(
     'Printable invoice shows shop, invoice number and balance',
-    bodyText.includes('Muzamil Wholesale Shop') && /MWS-2026-\d+/.test(bodyText) && bodyText.includes('Balance due'),
+    bodyText.includes('Muzamil Wholesale Shop') && /MWS-\d{4}-\d+/.test(bodyText) && bodyText.includes('Balance due'),
     'invoice view',
   );
   await page.screenshot({ path: `${OUT}/12-invoice-print.png`, fullPage: true });

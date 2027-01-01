@@ -37,7 +37,7 @@ export async function getCustomerLedger(options: LedgerOptions): Promise<PartyLe
 
   const [sales, payments, returns] = await Promise.all([
     prisma.sale.findMany({
-      where: { customerId: customer.id, ...dateFilter },
+      where: { customerId: customer.id, status: 'COMPLETED', ...dateFilter },
       select: {
         id: true,
         invoiceNumber: true,
@@ -47,7 +47,7 @@ export async function getCustomerLedger(options: LedgerOptions): Promise<PartyLe
       orderBy: { createdAt: 'asc' },
     }),
     prisma.payment.findMany({
-      where: { customerId: customer.id, direction: 'RECEIVE', ...dateFilter },
+      where: { customerId: customer.id, direction: 'RECEIVE', reversedAt: null, ...dateFilter },
       select: { id: true, number: true, amount: true, paidAt: true, reference: true },
       orderBy: { paidAt: 'asc' },
     }),
@@ -121,7 +121,7 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
 
   const [purchases, payments, returns] = await Promise.all([
     prisma.purchase.findMany({
-      where: { supplierId: supplier.id, ...dateFilter },
+      where: { supplierId: supplier.id, status: 'COMPLETED', ...dateFilter },
       select: {
         id: true,
         referenceNumber: true,
@@ -131,7 +131,7 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
       orderBy: { createdAt: 'asc' },
     }),
     prisma.payment.findMany({
-      where: { supplierId: supplier.id, direction: 'PAY', ...dateFilter },
+      where: { supplierId: supplier.id, direction: 'PAY', reversedAt: null, ...dateFilter },
       select: { id: true, number: true, amount: true, paidAt: true, reference: true },
       orderBy: { paidAt: 'asc' },
     }),

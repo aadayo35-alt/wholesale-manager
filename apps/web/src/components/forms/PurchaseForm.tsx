@@ -23,6 +23,8 @@ interface LineItem {
   key: string;
   productId: string;
   quantity: string;
+  /** The unit the quantity is entered in ("PIECE" or the pack of the product). */
+  unitLabel: string;
   unitCost: string;
 }
 
@@ -33,7 +35,20 @@ function nextKey(): string {
 }
 
 function emptyLine(): LineItem {
-  return { key: nextKey(), productId: '', quantity: '1', unitCost: '0' };
+  return { key: nextKey(), productId: '', quantity: '1', unitLabel: 'PIECE', unitCost: '0' };
+}
+
+/**
+ * The cost of one unit.
+ *
+ * The purchase price of the product is the price of one piece, so a pack
+ * costs as many pieces as the pack holds.
+ */
+function costOfUnit(product: Product, unitLabel: string): number {
+  if (unitLabel !== 'PIECE' && product.packSize > 1) {
+    return Number(product.purchasePrice) * product.packSize;
+  }
+  return Number(product.purchasePrice);
 }
 
 export function PurchaseForm({ open, onClose, initialSupplierId }: PurchaseFormProps) {
@@ -95,6 +110,7 @@ export function PurchaseForm({ open, onClose, initialSupplierId }: PurchaseFormP
           .map((item) => ({
             productId: item.productId,
             quantity: Number(item.quantity) || 0,
+            unitLabel: item.unitLabel,
             unitCost: Number(item.unitCost) || 0,
           })),
       };
@@ -121,11 +137,29 @@ export function PurchaseForm({ open, onClose, initialSupplierId }: PurchaseFormP
     setItems((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   };
 
+  /**
+   * Picking a product fills in its purchase price by default.
+   *
+   * A product that is bought in packs starts in the pack unit, and the price
+   * of one pack is the price of one piece times the size of the pack.
+   */
   const selectProduct = (key: string, productId: string): void => {
     const product = productsById.get(productId);
+    const packUnit = product && product.packSize > 1 && product.packUnit ? product.packUnit : null;
     updateItem(key, {
       productId,
-      unitCost: product ? String(product.purchasePrice) : '0',
+      unitLabel: packUnit ?? 'PIECE',
+      unitCost: product ? String(costOfUnit(product, packUnit ?? 'PIECE')) : '0',
+    });
+  };
+
+  /** Changing the unit keeps the price of the line in step. */
+  const changeUnit = (key: string, unitLabel: string): void => {
+    const item = items.find((candidate) => candidate.key === key);
+    const product = item ? productsById.get(item.productId) : undefined;
+    updateItem(key, {
+      unitLabel,
+      unitCost: product ? String(costOfUnit(product, unitLabel)) : item?.unitCost ?? '0',
     });
   };
 
@@ -240,7 +274,7 @@ export function PurchaseForm({ open, onClose, initialSupplierId }: PurchaseFormP
                     </button>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                     <Field label="Quantity" htmlFor={`purchase-qty-${item.key}`}>
                       <TextInput
                         id={`purchase-qty-${item.key}`}
@@ -253,6 +287,20 @@ export function PurchaseForm({ open, onClose, initialSupplierId }: PurchaseFormP
                         disabled={!item.productId}
                       />
                     </Field>
+
+                    {product && product.packSize > 1 && product.packUnit ? (
+                      <Field label="Unit" htmlFor={`purchase-unit-${item.key}`}>
+                        <SelectInput
+                          id={`purchase-unit-${item.key}`}
+                          value={item.unitLabel}
+                          onChange={(event) => changeUnit(item.key, event.target.value)}
+                          disabled={!item.productId}
+                        >
+                          <option value="PIECE">PIECE</option>
+                          <option value={product.packUnit}>{product.packUnit}</option>
+                        </SelectInput>
+                      </Field>
+                    ) : null}
 
                     <Field label="Unit cost" htmlFor={`purchase-cost-${item.key}`}>
                       <TextInput

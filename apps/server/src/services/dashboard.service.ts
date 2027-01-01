@@ -48,7 +48,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       _sum: { total: true },
     }),
     prisma.purchase.aggregate({
-      where: { createdAt: { gte: todayStart, lt: tomorrowStart } },
+      where: { status: 'COMPLETED', createdAt: { gte: todayStart, lt: tomorrowStart } },
       _sum: { total: true },
     }),
     prisma.sale.aggregate({
@@ -56,7 +56,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       _sum: { balance: true },
     }),
     prisma.purchase.aggregate({
-      where: {},
+      where: { status: 'COMPLETED' },
       _sum: { balance: true },
     }),
     prisma.product.findMany({
@@ -69,17 +69,20 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
         reorderLevel: true,
         unit: true,
         purchasePrice: true,
+        avgCost: true,
         salePrice: true,
         category: { select: { name: true } },
       },
       orderBy: [{ stockQuantity: 'asc' }, { name: 'asc' }],
     }),
     prisma.sale.findMany({
+      where: { status: 'COMPLETED' },
       take: 5,
       orderBy: { createdAt: 'desc' },
       include: { customer: { select: { name: true } } },
     }),
     prisma.purchase.findMany({
+      where: { status: 'COMPLETED' },
       take: 5,
       orderBy: { createdAt: 'desc' },
       include: { supplier: { select: { name: true } } },
@@ -92,14 +95,16 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
   ]);
 
   // The stock is valued twice from the same scan of the catalogue: once at
-  // the purchase price, which is the money the shop has tied up in the stock,
+  // the average cost, which is the money the shop has tied up in the stock,
   // and once at the sale price, which is the value if everything is sold.
   // The catalogue is therefore only read once per dashboard request.
   let stockValueAtCost = 0;
   let stockValueAtSale = 0;
   let unitsInStock = 0;
   for (const product of products) {
-    stockValueAtCost += toNumber(product.purchasePrice) * product.stockQuantity;
+    // The stock is valued at the weighted average cost, which is what the
+    // goods really cost. The purchase price is only the last known price.
+    stockValueAtCost += toNumber(product.avgCost) * product.stockQuantity;
     stockValueAtSale += toNumber(product.salePrice) * product.stockQuantity;
     unitsInStock += product.stockQuantity;
   }
@@ -161,7 +166,7 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
       label: 'Total Stock Value',
       value: stockValueAtCost,
       format: 'currency',
-      hint: `At purchase price across ${unitsInStock} units in stock`,
+      hint: `At average cost across ${unitsInStock} units in stock`,
     },
     {
       key: 'potentialProfit',

@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { UNITS } from '@wholesale/constants';
+import { PACK_UNITS, UNITS } from '@wholesale/constants';
 import { apiGetData, apiSendData, ApiError } from '@/lib/apiClient';
 import { patchCachedLists } from '@/lib/optimistic';
 import { Modal } from '@/components/ui/Modal';
@@ -24,6 +24,8 @@ interface FormState {
   description: string;
   categoryId: string;
   unit: string;
+  packSize: string;
+  packUnit: string;
   purchasePrice: string;
   salePrice: string;
   taxRate: string;
@@ -38,6 +40,8 @@ const emptyForm: FormState = {
   description: '',
   categoryId: '',
   unit: 'PIECE',
+  packSize: '1',
+  packUnit: 'CARTON',
   purchasePrice: '0',
   salePrice: '0',
   taxRate: '0',
@@ -68,6 +72,8 @@ export function ProductForm({ open, onClose, product }: ProductFormProps) {
         description: product.description ?? '',
         categoryId: product.categoryId ?? '',
         unit: product.unit,
+        packSize: String(product.packSize ?? 1),
+        packUnit: product.packUnit ?? 'CARTON',
         purchasePrice: String(product.purchasePrice),
         salePrice: String(product.salePrice),
         taxRate: String(product.taxRate),
@@ -90,6 +96,8 @@ export function ProductForm({ open, onClose, product }: ProductFormProps) {
         description: form.description.trim() || null,
         categoryId: form.categoryId || null,
         unit: form.unit,
+        packSize: Number(form.packSize) || 1,
+        packUnit: form.packSize && Number(form.packSize) > 1 ? form.packUnit : null,
         purchasePrice: Number(form.purchasePrice) || 0,
         salePrice: Number(form.salePrice) || 0,
         taxRate: Number(form.taxRate) || 0,
@@ -232,6 +240,40 @@ export function ProductForm({ open, onClose, product }: ProductFormProps) {
             ))}
           </SelectInput>
         </Field>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Field
+            label="Pieces per pack"
+            htmlFor="product-pack-size"
+            error={errorFor('packSize')}
+            hint="How many pieces one pack holds (24 for a carton, 12 for a dozen)."
+          >
+            <TextInput
+              id="product-pack-size"
+              type="number"
+              inputMode="numeric"
+              step="1"
+              min="1"
+              value={form.packSize}
+              onChange={(event) => update({ packSize: event.target.value })}
+            />
+          </Field>
+
+          <Field label="Pack name" htmlFor="product-pack-unit" error={errorFor('packUnit')}>
+            <SelectInput
+              id="product-pack-unit"
+              value={form.packUnit}
+              onChange={(event) => update({ packUnit: event.target.value })}
+              disabled={Number(form.packSize) <= 1}
+            >
+              {PACK_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unit}
+                </option>
+              ))}
+            </SelectInput>
+          </Field>
+        </div>
 
         <Field label="Purchase price" htmlFor="product-purchase-price" error={errorFor('purchasePrice')}>
           <TextInput

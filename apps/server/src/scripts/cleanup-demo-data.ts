@@ -21,7 +21,7 @@ loadEnv({ path: path.resolve(here, '../../../..', '.env') });
 const prisma = new PrismaClient();
 
 /** Name prefixes that mark a record as test data. */
-const TEST_PREFIXES = ['Test ', 'Phase2 ', 'ZZ Pagetest'];
+const TEST_PREFIXES = ['Test ', 'Phase2 ', 'Phase1 ', 'ZZ Pagetest'];
 
 function isTestName(name: string): boolean {
   return TEST_PREFIXES.some((prefix) => name.startsWith(prefix));

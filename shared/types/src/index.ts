@@ -147,8 +147,14 @@ export interface Product {
   categoryId: string | null;
   categoryName?: string | null;
   unit: Unit;
+  /** How many pieces one pack holds. One means the product is only sold in pieces. */
+  packSize: number;
+  /** The name of the pack ("CARTON", "DOZEN", ...). */
+  packUnit: string | null;
   purchasePrice: number;
   salePrice: number;
+  /** The weighted average cost of one piece. */
+  avgCost: number;
   taxRate: number;
   stockQuantity: number;
   reorderLevel: number;
@@ -195,10 +201,16 @@ export interface SaleItem {
   productName: string;
   sku: string;
   quantity: number;
+  /** The same quantity in pieces. */
+  pieceQuantity: number;
+  /** The unit the quantity was entered in. */
+  unitLabel: string;
   unitPrice: number;
   discount: number;
   taxRate: number;
   total: number;
+  /** The cost of one piece at the moment of the sale. */
+  unitCost: number;
 }
 
 export interface Sale {
@@ -208,6 +220,9 @@ export interface Sale {
   customerName?: string | null;
   status: SaleStatus;
   paymentStatus: PaymentStatus;
+  /** Set when the invoice was cancelled. */
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   subtotal: number;
   discount: number;
   taxAmount: number;
@@ -225,6 +240,10 @@ export interface PurchaseItem {
   productName: string;
   sku: string;
   quantity: number;
+  /** The same quantity in pieces. */
+  pieceQuantity: number;
+  /** The unit the quantity was entered in. */
+  unitLabel: string;
   unitCost: number;
   total: number;
 }
@@ -235,6 +254,9 @@ export interface Purchase {
   supplierId: string | null;
   supplierName?: string | null;
   paymentStatus: PaymentStatus;
+  /** Set when the purchase was cancelled. */
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   subtotal: number;
   total: number;
   paidAmount: number;
@@ -264,6 +286,9 @@ export interface Payment {
   customerName: string | null;
   supplierId: string | null;
   supplierName: string | null;
+  /** Set when the payment was undone. */
+  reversedAt?: string | null;
+  reversalReason?: string | null;
   paidAt: string;
   createdAt: string;
 }
@@ -282,6 +307,8 @@ export interface StockAdjustment {
   quantity: number;
   balanceAfter: number;
   reason: StockAdjustmentReason;
+  /** The cost of one piece, when stock was added. */
+  unitCost: number;
   notes: string | null;
   createdAt: string;
 }
@@ -438,9 +465,11 @@ export interface InventoryItem {
   reorderLevel: number;
   /** What the stock cost the shop when it was bought. */
   purchasePrice: number;
+  /** What one piece really cost, averaged over everything that is in the stock. */
+  avgCost: number;
   /** What the stock is sold for. */
   salePrice: number;
-  /** Stock on hand multiplied by the purchase price - the real value of the stock. */
+  /** Stock on hand multiplied by the average cost - the real value of the stock. */
   costValue: number;
   /** Stock on hand multiplied by the sale price - the value if it is all sold. */
   retailValue: number;
@@ -453,7 +482,7 @@ export interface InventorySummary {
   productCount: number;
   /** Sum of all quantities on hand. */
   totalQuantity: number;
-  /** The value of the stock at the purchase price. */
+  /** The value of the stock at the average cost. */
   totalCostValue: number;
   /** The value of the stock at the sale price. */
   totalRetailValue: number;

@@ -105,9 +105,9 @@ export function InventoryPage() {
     },
     {
       key: 'cost',
-      header: 'Cost price',
+      header: 'Avg cost',
       render: (item) => (
-        <span className="text-slate-600">{formatCurrency(item.purchasePrice, shop?.currency)}</span>
+        <span className="text-slate-600">{formatCurrency(item.avgCost, shop?.currency)}</span>
       ),
       className: 'text-right',
     },

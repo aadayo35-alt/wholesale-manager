@@ -6,6 +6,7 @@ import {
   supplierSchema,
   createSaleSchema,
   createPurchaseSchema,
+  cancelSchema,
   updateCustomerSchema,
   updateSupplierSchema,
 } from '@wholesale/validation';
@@ -118,6 +119,15 @@ salesRouter.post(
   validate({ body: createSaleSchema }),
   asyncHandler(salesController.createSale),
 );
+// Only the manager and the owner may cancel an invoice - the stock and the
+// money of the shop are moved back with it.
+salesRouter.post(
+  '/sales/:id/cancel',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  validate({ body: cancelSchema }),
+  asyncHandler(salesController.cancelSale),
+);
 
 export const purchasesRouter = Router();
 
@@ -133,4 +143,11 @@ purchasesRouter.post(
   requireAuth,
   validate({ body: createPurchaseSchema }),
   asyncHandler(purchasesController.createPurchase),
+);
+purchasesRouter.post(
+  '/purchases/:id/cancel',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  validate({ body: cancelSchema }),
+  asyncHandler(purchasesController.cancelPurchase),
 );

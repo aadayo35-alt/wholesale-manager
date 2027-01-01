@@ -46,7 +46,7 @@ function check(name, ok, extra = '') {
   await p.goto(`${BASE}/`, { waitUntil: 'networkidle0' });
   await new Promise((r) => setTimeout(r, 1500));
   let txt = await body();
-  check('dashboard shows Total Stock Value (cost based)', /At purchase price/i.test(txt));
+  check('dashboard shows Total Stock Value (cost based)', /At average cost/i.test(txt));
 
   for (const [label, expect] of [['New sale', /invoice|product/i], ['New purchase', /product|supplier/i], ['Record payment', /amount|payment/i]]) {
     const opened = await clickText(label);

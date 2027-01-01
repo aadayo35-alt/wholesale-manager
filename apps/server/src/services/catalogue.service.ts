@@ -12,8 +12,11 @@ function toProduct(product: {
   description: string | null;
   categoryId: string | null;
   unit: string;
+  packSize: number;
+  packUnit: string | null;
   purchasePrice: unknown;
   salePrice: unknown;
+  avgCost: unknown;
   taxRate: unknown;
   stockQuantity: number;
   reorderLevel: number;
@@ -30,8 +33,11 @@ function toProduct(product: {
     categoryId: product.categoryId,
     categoryName: product.category?.name ?? null,
     unit: product.unit as Product['unit'],
+    packSize: product.packSize,
+    packUnit: product.packUnit,
     purchasePrice: Number(product.purchasePrice),
     salePrice: Number(product.salePrice),
+    avgCost: Number(product.avgCost),
     taxRate: Number(product.taxRate),
     stockQuantity: product.stockQuantity,
     reorderLevel: product.reorderLevel,
@@ -106,12 +112,24 @@ export async function getProduct(id: string): Promise<Product> {
   return toProduct(product);
 }
 
+/**
+ * A pack only makes sense when it holds more than one piece and has a name,
+ * otherwise the shopkeeper cannot tell what a carton means.
+ */
+function assertPackIsUsable(packSize: number, packUnit: string | null | undefined): void {
+  if (packSize > 1 && !packUnit) {
+    throw AppError.badRequest('Name the pack (for example CARTON or DOZEN)');
+  }
+}
+
 export async function createProduct(input: {
   sku: string;
   name: string;
   description?: string | null;
   categoryId?: string | null;
   unit: string;
+  packSize: number;
+  packUnit?: string | null;
   purchasePrice: number;
   salePrice: number;
   taxRate: number;
@@ -122,6 +140,8 @@ export async function createProduct(input: {
   const existing = await prisma.product.findUnique({ where: { sku: input.sku } });
   if (existing) throw AppError.conflict(`Product with SKU ${input.sku} already exists`);
 
+  assertPackIsUsable(input.packSize, input.packUnit);
+
   const product = await prisma.product.create({
     data: {
       sku: input.sku,
@@ -129,8 +149,12 @@ export async function createProduct(input: {
       description: input.description ?? null,
       categoryId: input.categoryId ?? null,
       unit: input.unit,
+      packSize: input.packSize,
+      packUnit: input.packUnit ?? null,
       purchasePrice: input.purchasePrice,
       salePrice: input.salePrice,
+      // The opening stock sets the cost of the goods that are in the stock.
+      avgCost: input.purchasePrice,
       taxRate: input.taxRate,
       stockQuantity: input.stockQuantity,
       reorderLevel: input.reorderLevel,
@@ -162,6 +186,8 @@ export async function updateProduct(
     description: string | null;
     categoryId: string | null;
     unit: string;
+    packSize: number;
+    packUnit?: string | null;
     purchasePrice: number;
     salePrice: number;
     taxRate: number;
@@ -173,6 +199,8 @@ export async function updateProduct(
 ): Promise<Product> {
   const current = await prisma.product.findUnique({ where: { id } });
   if (!current) throw AppError.notFound('Product not found');
+
+  assertPackIsUsable(input.packSize ?? current.packSize, input.packUnit ?? current.packUnit);
 
   // Stock is only changed through a sale, a purchase, a return or a stock
   // adjustment, because each of those writes a stock movement. Overwriting the

@@ -1,9 +1,9 @@
 /**
  * Inventory service - the stock of the shop, one row per product.
  *
- * The value of the stock is shown at the purchase price, because that is the
- * money the shop has tied up in the stock. The value at the sale price is
- * shown next to it, so the shop can see the profit that is waiting.
+ * The value of the stock is shown at the average cost, because that is the
+ * money the shop has really tied up in the stock. The value at the sale price
+ * is shown next to it, so the shop can see the profit that is waiting.
  */
 import { prisma } from '../lib/prisma.js';
 import type { InventoryItem, InventorySummary, StockState } from '@wholesale/types';
@@ -64,6 +64,9 @@ export async function listInventory(options: InventoryOptions) {
   const items: InventoryItem[] = products.map((product) => {
     const purchasePrice = Number(product.purchasePrice);
     const salePrice = Number(product.salePrice);
+    // The stock is valued at the average cost, because that is what the goods
+    // in the stock really cost. The purchase price is only the last price.
+    const avgCost = Number(product.avgCost);
 
     return {
       id: product.id,
@@ -75,8 +78,9 @@ export async function listInventory(options: InventoryOptions) {
       stockQuantity: product.stockQuantity,
       reorderLevel: product.reorderLevel,
       purchasePrice,
+      avgCost,
       salePrice,
-      costValue: product.stockQuantity * purchasePrice,
+      costValue: product.stockQuantity * avgCost,
       retailValue: product.stockQuantity * salePrice,
       state: stateOf(product.stockQuantity, product.reorderLevel),
       updatedAt: product.updatedAt.toISOString(),
@@ -102,7 +106,7 @@ export async function listInventory(options: InventoryOptions) {
 export async function inventorySummary(categoryId?: string): Promise<InventorySummary> {
   const rows = await prisma.product.findMany({
     where: categoryId ? { categoryId } : {},
-    select: { stockQuantity: true, purchasePrice: true, salePrice: true, reorderLevel: true },
+    select: { stockQuantity: true, avgCost: true, salePrice: true, reorderLevel: true },
   });
 
   let totalQuantity = 0;
@@ -113,7 +117,7 @@ export async function inventorySummary(categoryId?: string): Promise<InventorySu
 
   for (const row of rows) {
     totalQuantity += row.stockQuantity;
-    totalCostValue += row.stockQuantity * Number(row.purchasePrice);
+    totalCostValue += row.stockQuantity * Number(row.avgCost);
     totalRetailValue += row.stockQuantity * Number(row.salePrice);
 
     if (row.stockQuantity <= 0) {

@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Printer, RotateCcw } from 'lucide-react';
+import { Ban, Plus, Printer, RotateCcw } from 'lucide-react';
 import { apiGetData } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { DataListPage, type Column } from '@/components/lists/DataListPage';
@@ -13,6 +13,7 @@ import { SaleForm } from '@/components/forms/SaleForm';
 import { ReturnForm } from '@/components/forms/ReturnForm';
 import { PaymentForm } from '@/components/forms/PaymentForm';
 import { InvoicePrint } from '@/components/forms/InvoicePrint';
+import { CancelDocumentForm } from '@/components/forms/CancelDocumentForm';
 import { formatCurrency, formatDateTime } from '@/lib/format';
 import type { Paginated, Sale } from '@wholesale/types';
 
@@ -28,6 +29,7 @@ export function SalesPage() {
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentSaleId, setPaymentSaleId] = useState<string | null>(null);
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<{ id: string; reference: string } | null>(null);
 
   const query = useQuery({
     queryKey: ['sales', search, page],
@@ -42,6 +44,9 @@ export function SalesPage() {
   }, [search]);
 
   const canRecord = user !== null;
+  // Cancelling is a bigger step than recording, so it is kept for the people
+  // who own the shop. The server checks this again.
+  const canCancel = user?.role === 'OWNER' || user?.role === 'MANAGER';
 
   const openPayment = (saleId: string): void => {
     setPaymentSaleId(saleId);
@@ -72,9 +77,12 @@ export function SalesPage() {
     {
       key: 'status',
       header: 'Payment',
-      render: (sale) => (
-        <Badge tone={paymentStatusTone(sale.paymentStatus)}>{sale.paymentStatus}</Badge>
-      ),
+      render: (sale) =>
+        sale.cancelledAt ? (
+          <Badge tone="danger">Cancelled</Badge>
+        ) : (
+          <Badge tone={paymentStatusTone(sale.paymentStatus)}>{sale.paymentStatus}</Badge>
+        ),
     },
     {
       key: 'balance',
@@ -107,7 +115,7 @@ export function SalesPage() {
           >
             Invoice
           </Button>
-          {sale.balance > 0 && canRecord ? (
+          {sale.balance > 0 && canRecord && !sale.cancelledAt ? (
             <Button
               variant="ghost"
               size="sm"
@@ -117,7 +125,7 @@ export function SalesPage() {
               Pay
             </Button>
           ) : null}
-          {canRecord ? (
+          {canRecord && !sale.cancelledAt ? (
             <Button
               variant="ghost"
               size="sm"
@@ -125,6 +133,16 @@ export function SalesPage() {
               onClick={() => openReturn(sale.id)}
             >
               Return
+            </Button>
+          ) : null}
+          {canCancel && !sale.cancelledAt ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={<Ban className="h-3.5 w-3.5" />}
+              onClick={() => setCancelTarget({ id: sale.id, reference: sale.invoiceNumber })}
+            >
+              Cancel
             </Button>
           ) : null}
         </div>
@@ -201,6 +219,13 @@ export function SalesPage() {
         onClose={() => setPaymentOpen(false)}
         initialDirection="RECEIVE"
         initialSaleId={paymentSaleId}
+      />
+      <CancelDocumentForm
+        kind="sale"
+        documentId={cancelTarget?.id ?? ''}
+        referenceNumber={cancelTarget?.reference ?? ''}
+        open={cancelTarget !== null}
+        onClose={() => setCancelTarget(null)}
       />
     </>
   );

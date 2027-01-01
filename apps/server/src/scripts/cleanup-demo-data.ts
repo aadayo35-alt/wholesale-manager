@@ -201,58 +201,77 @@ async function buildPlan(): Promise<CleanupPlan> {
     }
   }
 
-  // The invoice numbers are derived from the newest document. When the newest
-  // document is a test one, the next number changes.
+  // The invoice numbers are derived from the newest document of the same year
+  // and the same prefix, so the next number is worked out the same way here.
+  // When the newest document of the year is a test one, the next number
+  // changes.
   const numbering: CleanupPlan['numbering'] = [];
-  const newestSale = await prisma.sale.findFirst({ orderBy: { createdAt: 'desc' }, select: { invoiceNumber: true } });
-  const newestSaleAfter = await prisma.sale.findFirst({
-    where: { id: { notIn: saleIdList } },
-    orderBy: { createdAt: 'desc' },
-    select: { invoiceNumber: true },
-  });
-  if (newestSale && newestSaleAfter && newestSale.invoiceNumber !== newestSaleAfter.invoiceNumber) {
+  const year = new Date().getFullYear();
+
+  /** The number the service would give out next for a series. */
+  const nextNumber = (prefix: string, numbers: string[]) => {
+    const pattern = `${prefix}-${year}-`;
+    const sequences = numbers
+      .filter((number) => number.startsWith(pattern))
+      .map((number) => Number.parseInt(number.slice(pattern.length), 10) || 0);
+    return `${pattern}${String((sequences.length > 0 ? Math.max(...sequences) : 0) + 1).padStart(4, '0')}`;
+  };
+
+  const shop = await prisma.shop.findFirst({ select: { invoicePrefix: true } });
+  const salePrefix = shop?.invoicePrefix ?? 'INV';
+  const purchasePrefix = `PO${salePrefix}`;
+
+  const saleNumbers = (await prisma.sale.findMany({ select: { invoiceNumber: true } })).map(
+    (sale) => sale.invoiceNumber,
+  );
+  const saleNumbersAfter = (
+    await prisma.sale.findMany({
+      where: { id: { notIn: saleIdList } },
+      select: { invoiceNumber: true },
+    })
+  ).map((sale) => sale.invoiceNumber);
+  const nextSale = nextNumber(salePrefix, saleNumbersAfter);
+  if (nextNumber(salePrefix, saleNumbers) !== nextSale) {
     numbering.push({
       series: 'sales',
-      nextBefore: newestSale.invoiceNumber,
-      nextAfter: newestSaleAfter.invoiceNumber,
+      nextBefore: nextNumber(salePrefix, saleNumbers),
+      nextAfter: nextSale,
     });
   }
 
-  const newestPurchase = await prisma.purchase.findFirst({
-    orderBy: { createdAt: 'desc' },
-    select: { referenceNumber: true },
-  });
-  const newestPurchaseAfter = await prisma.purchase.findFirst({
-    where: { id: { notIn: purchaseIdList } },
-    orderBy: { createdAt: 'desc' },
-    select: { referenceNumber: true },
-  });
-  if (
-    newestPurchase &&
-    newestPurchaseAfter &&
-    newestPurchase.referenceNumber !== newestPurchaseAfter.referenceNumber
-  ) {
+  const purchaseNumbers = (await prisma.purchase.findMany({ select: { referenceNumber: true } })).map(
+    (purchase) => purchase.referenceNumber,
+  );
+  const purchaseNumbersAfter = (
+    await prisma.purchase.findMany({
+      where: { id: { notIn: purchaseIdList } },
+      select: { referenceNumber: true },
+    })
+  ).map((purchase) => purchase.referenceNumber);
+  const nextPurchase = nextNumber(purchasePrefix, purchaseNumbersAfter);
+  if (nextNumber(purchasePrefix, purchaseNumbers) !== nextPurchase) {
     numbering.push({
       series: 'purchases',
-      nextBefore: newestPurchase.referenceNumber,
-      nextAfter: newestPurchaseAfter.referenceNumber,
+      nextBefore: nextNumber(purchasePrefix, purchaseNumbers),
+      nextAfter: nextPurchase,
     });
   }
 
-  const newestPayment = await prisma.payment.findFirst({
-    orderBy: { createdAt: 'desc' },
-    select: { number: true },
-  });
-  const newestPaymentAfter = await prisma.payment.findFirst({
-    where: { id: { notIn: paymentIds } },
-    orderBy: { createdAt: 'desc' },
-    select: { number: true },
-  });
-  if (newestPayment && newestPaymentAfter && newestPayment.number !== newestPaymentAfter.number) {
+  const paymentNumbers = (await prisma.payment.findMany({ select: { number: true } })).map(
+    (payment) => payment.number,
+  );
+  const paymentNumbersAfter = (
+    await prisma.payment.findMany({
+      where: { id: { notIn: paymentIds } },
+      select: { number: true },
+    })
+  ).map((payment) => payment.number);
+  const nextPayment = nextNumber('PAY', paymentNumbersAfter);
+  if (nextNumber('PAY', paymentNumbers) !== nextPayment) {
     numbering.push({
       series: 'payments',
-      nextBefore: newestPayment.number,
-      nextAfter: newestPaymentAfter.number,
+      nextBefore: nextNumber('PAY', paymentNumbers),
+      nextAfter: nextPayment,
     });
   }
 
@@ -398,7 +417,7 @@ function printPlan(plan: CleanupPlan): void {
     plan.balances.map((balance) => `${balance.type} ${balance.name}: ${balance.before} -> ${balance.after}`),
   );
   section(
-    'Invoice numbering (the newest remaining number is used for the next document)',
+    'Invoice numbering (the number the next document of the same year gets)',
     plan.numbering.map((entry) => `${entry.series}: ${entry.nextBefore} -> ${entry.nextAfter}`),
   );
 }

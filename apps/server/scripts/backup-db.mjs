@@ -67,6 +67,42 @@ try {
       ORDER BY table_name`,
   );
 
+  // A table has to come after the tables it points at, otherwise the foreign
+  // keys refuse the rows. The order is worked out from the keys themselves.
+  const foreignKeys = await prisma.$queryRawUnsafe(
+    `SELECT tc.table_name AS "table", ccu.table_name AS "parent"
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
+      JOIN information_schema.constraint_column_usage ccu
+        ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+      WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'`,
+  );
+
+  const names = tables.map((row) => row.table_name);
+  const parents = new Map(names.map((name) => [name, new Set()]));
+  for (const key of foreignKeys) {
+    if (parents.has(key.table) && parents.has(key.parent)) {
+      parents.get(key.table).add(key.parent);
+    }
+  }
+
+  const ordered = [];
+  const placed = new Set();
+  while (ordered.length < names.length) {
+    // The tables whose parents are all written already.
+    const ready = names.filter(
+      (name) => !placed.has(name) && [...parents.get(name)].every((parent) => placed.has(parent)),
+    );
+    // A cycle between tables would leave nothing ready. Then one table is
+    // taken as it is, so the file stays complete.
+    const batch = ready.length > 0 ? ready : names.filter((name) => !placed.has(name)).slice(0, 1);
+    for (const name of batch) {
+      ordered.push(name);
+      placed.add(name);
+    }
+  }
+
   const lines = [
     '-- Wholesale Manager database backup',
     `-- Created at ${new Date().toISOString()}`,
@@ -75,7 +111,7 @@ try {
   ];
 
   let rowCount = 0;
-  for (const { table_name: table } of tables) {
+  for (const table of ordered) {
     const columns = await prisma.$queryRawUnsafe(
       `SELECT column_name FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = $1
@@ -100,7 +136,7 @@ try {
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, lines.join('\n'), 'utf8');
 
-  console.log(`[backup] ${rowCount} rows from ${tables.length} tables written to ${target}`);
+  console.log(`[backup] ${rowCount} rows from ${ordered.length} tables written to ${target}`);
 } finally {
   await prisma.$disconnect();
 }

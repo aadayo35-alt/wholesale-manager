@@ -31,6 +31,7 @@ function mapPayment(payment: {
   number: string;
   direction: string;
   amount: unknown;
+  allocatedAmount: unknown;
   method: string;
   reference: string | null;
   notes: string | null;
@@ -52,6 +53,8 @@ function mapPayment(payment: {
     number: payment.number,
     direction: payment.direction as PaymentDirection,
     amount: Number(payment.amount),
+    allocatedAmount: Number(payment.allocatedAmount),
+    unallocatedAmount: Number(payment.amount) - Number(payment.allocatedAmount),
     method: payment.method as PaymentMethod,
     reference: payment.reference,
     notes: payment.notes,

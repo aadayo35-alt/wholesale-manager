@@ -8,6 +8,7 @@
 
 import type {
   BusinessCategory,
+  LedgerEntryType,
   PaymentDirection,
   PaymentMethod,
   PaymentStatus,
@@ -17,6 +18,8 @@ import type {
   StockAdjustmentType,
   Unit,
 } from '@wholesale/constants';
+
+export type { LedgerEntryType } from '@wholesale/constants';
 
 export interface ApiErrorPayload {
   error: {
@@ -174,6 +177,7 @@ export interface Customer {
   phone: string | null;
   address: string | null;
   openingBalance: number;
+  /** The closing balance of the khata: what the customer still owes. */
   balance: number;
   isActive: boolean;
   createdAt: string;
@@ -186,6 +190,7 @@ export interface Supplier {
   phone: string | null;
   address: string | null;
   openingBalance: number;
+  /** The closing balance of the khata: what the shop still owes the supplier. */
   balance: number;
   isActive: boolean;
   createdAt: string;
@@ -270,11 +275,33 @@ export interface Purchase {
 /* Payments                                                                   */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * A part of a payment that settles one invoice.
+ *
+ * One payment can settle several invoices and one invoice can be settled by
+ * several payments, so the money is written down as allocations.
+ */
+export interface PaymentAllocation {
+  id: string;
+  paymentId: string;
+  /** The invoice this part of the money settles. */
+  saleId: string | null;
+  invoiceNumber: string | null;
+  purchaseId: string | null;
+  purchaseReference: string | null;
+  amount: number;
+  createdAt: string;
+}
+
 export interface Payment {
   id: string;
   number: string;
   direction: PaymentDirection;
   amount: number;
+  /** The part of the payment that is allocated to invoices. */
+  allocatedAmount: number;
+  /** The part of the payment that is still an advance on the account. */
+  unallocatedAmount: number;
   method: PaymentMethod;
   reference: string | null;
   notes: string | null;
@@ -286,6 +313,8 @@ export interface Payment {
   customerName: string | null;
   supplierId: string | null;
   supplierName: string | null;
+  /** The invoices this payment settles. */
+  allocations?: PaymentAllocation[];
   /** Set when the payment was undone. */
   reversedAt?: string | null;
   reversalReason?: string | null;
@@ -370,14 +399,6 @@ export interface PurchaseReturn {
 /* -------------------------------------------------------------------------- */
 /* Ledger                                                                     */
 /* -------------------------------------------------------------------------- */
-
-export type LedgerEntryType =
-  | 'SALE'
-  | 'PURCHASE'
-  | 'PAYMENT'
-  | 'SALE_RETURN'
-  | 'PURCHASE_RETURN'
-  | 'OPENING';
 
 export interface LedgerEntry {
   id: string;

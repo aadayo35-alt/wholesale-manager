@@ -7,7 +7,9 @@
 
 import { z } from 'zod';
 import {
+  ALLOCATION_TARGET_TYPES,
   BUSINESS_CATEGORIES,
+  LEDGER_ENTRY_TYPES,
   MIN_PASSWORD_LENGTH,
   PAYMENT_DIRECTIONS,
   PAYMENT_METHODS,
@@ -83,6 +85,12 @@ export const productSchema = z.object({
   isActive: z.boolean().optional().default(true),
 });
 
+/**
+ * A customer is created with an opening balance.
+ *
+ * The closing balance of the khata (`balance`) is not part of this schema: it
+ * is worked out by the invoices and the payments of the customer.
+ */
 export const customerSchema = z.object({
   name: z.string().trim().min(2, 'Customer name is required').max(160),
   phone: phoneSchema.optional().nullable(),
@@ -91,6 +99,12 @@ export const customerSchema = z.object({
   isActive: z.boolean().optional().default(true),
 });
 
+/**
+ * A supplier is created with an opening balance.
+ *
+ * The closing balance of the khata (`balance`) is not part of this schema: it
+ * is worked out by the bills and the payments of the supplier.
+ */
 export const supplierSchema = z.object({
   name: z.string().trim().min(2, 'Supplier name is required').max(160),
   phone: phoneSchema.optional().nullable(),
@@ -201,6 +215,37 @@ export const paymentMethodSchema = z.enum(
   PAYMENT_METHODS as unknown as [string, ...string[]]
 ).transform((value) => value as (typeof PAYMENT_METHODS)[number]);
 
+/**
+ * One part of a payment that settles one invoice.
+ *
+ * A payment can spread over several invoices, so the shopkeeper can write
+ * "500 rupees against three invoices" in one go.
+ */
+export const paymentAllocationInputSchema = z
+  .object({
+    /// The invoice this part of the money settles. Exactly one of the two is
+    /// given: a sale for money received, a purchase for money paid.
+    saleId: z.string().cuid().optional().nullable(),
+    purchaseId: z.string().cuid().optional().nullable(),
+    amount: z.coerce.number().positive('Amount must be greater than zero').max(1_000_000_000),
+  })
+  .superRefine((value, ctx) => {
+    if (value.saleId && value.purchaseId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['purchaseId'],
+        message: 'A part of a payment settles either an invoice or a purchase',
+      });
+    }
+    if (!value.saleId && !value.purchaseId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['saleId'],
+        message: 'Select the invoice this part of the money settles',
+      });
+    }
+  });
+
 export const createPaymentSchema = z
   .object({
     direction: paymentDirectionSchema,
@@ -210,6 +255,9 @@ export const createPaymentSchema = z
     purchaseId: z.string().cuid().optional().nullable(),
     customerId: z.string().cuid().optional().nullable(),
     supplierId: z.string().cuid().optional().nullable(),
+    /// How the money is spread over the invoices. Without it the payment is
+    /// only an advance on the account.
+    allocations: z.array(paymentAllocationInputSchema).optional(),
     reference: z.string().trim().max(120).optional().nullable(),
     notes: z.string().trim().max(1000).optional().nullable(),
     paidAt: z.coerce.date().optional(),
@@ -243,6 +291,57 @@ export const createPaymentSchema = z
         code: z.ZodIssueCode.custom,
         path: ['saleId'],
         message: 'A supplier payment cannot be linked to a sale',
+      });
+    }
+
+    // The parts of the payment may never be more than the payment itself.
+    if (value.allocations && value.allocations.length > 0) {
+      const allocated = value.allocations.reduce((sum, entry) => sum + entry.amount, 0);
+      if (allocated > value.amount) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['allocations'],
+          message: 'The allocated amounts are more than the payment',
+        });
+      }
+
+      // Every part has to point in the same direction as the payment.
+      for (const [index, entry] of value.allocations.entries()) {
+        if (value.direction === 'RECEIVE' && entry.purchaseId) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['allocations', index, 'purchaseId'],
+            message: 'A customer receipt cannot settle a purchase',
+          });
+        }
+        if (value.direction === 'PAY' && entry.saleId) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['allocations', index, 'saleId'],
+            message: 'A supplier payment cannot settle an invoice',
+          });
+        }
+      }
+    }
+  });
+
+/**
+ * Spreads the advance of a payment over the invoices it settles.
+ *
+ * This is used when the money was received earlier and the invoices are made
+ * later.
+ */
+export const allocatePaymentSchema = z
+  .object({
+    allocations: z.array(paymentAllocationInputSchema).min(1, 'Add at least one invoice'),
+  })
+  .superRefine((value, ctx) => {
+    const allocated = value.allocations.reduce((sum, entry) => sum + entry.amount, 0);
+    if (allocated <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['allocations'],
+        message: 'The allocated amounts must be greater than zero',
       });
     }
   });
@@ -313,6 +412,8 @@ export const ledgerQuerySchema = z.object({
   partyId: z.string().cuid('Select a customer or supplier'),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
+  /// Only the entries of this kind are shown, for example only the payments.
+  entryType: z.enum(LEDGER_ENTRY_TYPES as unknown as [string, ...string[]]).optional(),
 });
 
 export const reportQuerySchema = z.object({
@@ -321,6 +422,19 @@ export const reportQuerySchema = z.object({
   to: z.coerce.date().optional(),
   partyId: z.string().cuid().optional(),
   format: z.enum(['json', 'xlsx', 'pdf']).optional().default('json'),
+});
+
+/**
+ * The invoices a payment can be spread over.
+ *
+ * The shopkeeper sees the invoices that are still open and writes how much of
+ * the money goes to each of them.
+ */
+export const listOpenInvoicesSchema = z.object({
+  customerId: z.string().cuid().optional(),
+  supplierId: z.string().cuid().optional(),
+  direction: paymentDirectionSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;
@@ -335,6 +449,9 @@ export type CreatePurchaseInput = z.infer<typeof createPurchaseSchema>;
 export type ShopProfileInput = z.infer<typeof shopProfileSchema>;
 export type ListQuery = z.infer<typeof listQuerySchema>;
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
+export type PaymentAllocationInput = z.infer<typeof paymentAllocationInputSchema>;
+export type AllocatePaymentInput = z.infer<typeof allocatePaymentSchema>;
+export type ListOpenInvoicesInput = z.infer<typeof listOpenInvoicesSchema>;
 export type CreateStockAdjustmentInput = z.infer<typeof createStockAdjustmentSchema>;
 export type CreateSaleReturnInput = z.infer<typeof createSaleReturnSchema>;
 export type CreatePurchaseReturnInput = z.infer<typeof createPurchaseReturnSchema>;

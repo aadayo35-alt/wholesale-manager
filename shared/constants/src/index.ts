@@ -62,6 +62,30 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const STOCK_ADJUSTMENT_TYPES = ['ADD', 'SUBTRACT', 'SET'] as const;
 export type StockAdjustmentType = (typeof STOCK_ADJUSTMENT_TYPES)[number];
 
+/**
+ * The kinds of entry that appear in the khata of a customer or a supplier.
+ *
+ * An invoice adds to what is owed, a return and a payment take away from it.
+ */
+export const LEDGER_ENTRY_TYPES = [
+  'SALE',
+  'PURCHASE',
+  'PAYMENT',
+  'SALE_RETURN',
+  'PURCHASE_RETURN',
+  'OPENING',
+] as const;
+export type LedgerEntryType = (typeof LEDGER_ENTRY_TYPES)[number];
+
+/**
+ * What a part of a payment can settle.
+ *
+ * One payment can spread over several invoices, so every part of it points at
+ * a sale or at a purchase.
+ */
+export const ALLOCATION_TARGET_TYPES = ['SALE', 'PURCHASE'] as const;
+export type AllocationTargetType = (typeof ALLOCATION_TARGET_TYPES)[number];
+
 /** Reasons recorded on a stock adjustment. */
 export const STOCK_ADJUSTMENT_REASONS = [
   'DAMAGE',

@@ -53,3 +53,6 @@ installer/certificates/*.crt
 
 # Ideavo internal
 .ideavo/project
+# Files that were sent with the chat (the old prototype, screenshots). They
+# are kept on the machine, not in the history of the project.
+.ideavo-attachments/

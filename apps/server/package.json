@@ -8,16 +8,16 @@
     "build": "node scripts/generate-client.mjs && tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "db:generate": "node scripts/generate-client.mjs",
-    "db:migrate": "prisma migrate dev",
-    "db:deploy": "prisma migrate deploy",
-    "db:status": "prisma migrate status",
-    "db:backup": "node scripts/backup-db.mjs",
+    "db:generate": "bun scripts/generate-client.mjs",
+    "db:migrate": "bun scripts/prisma-cli.mjs migrate dev",
+    "db:deploy": "bun scripts/prisma-cli.mjs migrate deploy",
+    "db:status": "bun scripts/prisma-cli.mjs migrate status",
+    "db:backup": "bun scripts/backup-db.mjs",
     "db:seed": "tsx prisma/seed.ts",
-    "db:reset": "prisma migrate reset --force",
+    "db:reset": "bun scripts/prisma-cli.mjs migrate reset --force",
     "db:cleanup-demo": "tsx src/scripts/cleanup-demo-data.ts",
     "test": "bun test --preload ./tests/setup.ts tests/",
-    "test:setup": "DATABASE_URL=\"postgresql://wholesale@localhost:5432/wholesale_manager_test?schema=public\" prisma migrate deploy"
+    "test:setup": "bun scripts/test-setup.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.1.0",

@@ -25,14 +25,19 @@ if (!existsSync(schemaPath)) {
   process.exit(1);
 }
 
-/** Prefers the locally installed CLI so no download is ever needed. */
+/**
+ * Finds the Prisma CLI.
+ *
+ * The entry point of the CLI is started with Node, because the `.bin` shims of
+ * Bun do not run on Windows the way the npm ones do.
+ */
 function resolvePrismaCommand() {
   const candidates = [
-    join(repoRoot, 'node_modules', '.bin', 'prisma'),
-    join(serverRoot, 'node_modules', '.bin', 'prisma'),
+    join(repoRoot, 'node_modules', 'prisma', 'build', 'index.js'),
+    join(serverRoot, 'node_modules', 'prisma', 'build', 'index.js'),
   ];
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return { command: candidate, args: [] };
+    if (existsSync(candidate)) return { command: process.execPath, args: [candidate] };
   }
   return { command: process.platform === 'win32' ? 'bunx.cmd' : 'bunx', args: ['prisma'] };
 }
@@ -41,7 +46,7 @@ const { command, args } = resolvePrismaCommand();
 const result = spawnSync(command, [...args, 'generate', '--schema', schemaPath], {
   cwd: serverRoot,
   stdio: 'inherit',
-  shell: process.platform === 'win32' && !command.endsWith('.bin/prisma'),
+  shell: false,
 });
 
 if (result.status === 0) {

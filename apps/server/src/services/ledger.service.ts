@@ -9,15 +9,20 @@
  *   reduces it (credit).
  * - Supplier: a purchase increases what we owe (credit), a payment reduces it
  *   (debit).
+ *
+ * Only the money that is applied to an invoice is shown as a payment. An
+ * advance that is not applied to anything yet does not change what a party
+ * owes, so it does not belong in the statement of account.
  */
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
-import type { LedgerEntry, PartyLedger } from '@wholesale/types';
+import type { LedgerEntry, LedgerEntryType, PartyLedger } from '@wholesale/types';
 
 export interface LedgerOptions {
   partyId: string;
   from?: Date | null;
   to?: Date | null;
+  entryType?: LedgerEntryType | null;
 }
 
 interface RawEntry {
@@ -34,29 +39,48 @@ export async function getCustomerLedger(options: LedgerOptions): Promise<PartyLe
   if (!customer) throw AppError.notFound('Customer not found');
 
   const dateFilter = buildDateFilter(options.from, options.to);
+  const paidAtFilter = buildPaidAtFilter(options.from, options.to);
 
-  const [sales, payments, returns] = await Promise.all([
+  const [sales, returns, allocations, legacyPayments] = await Promise.all([
     prisma.sale.findMany({
       where: { customerId: customer.id, status: 'COMPLETED', ...dateFilter },
-      select: {
-        id: true,
-        invoiceNumber: true,
-        total: true,
-        createdAt: true,
-      },
+      select: { id: true, invoiceNumber: true, total: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
-    }),
-    prisma.payment.findMany({
-      where: { customerId: customer.id, direction: 'RECEIVE', reversedAt: null, ...dateFilter },
-      select: { id: true, number: true, amount: true, paidAt: true, reference: true },
-      orderBy: { paidAt: 'asc' },
     }),
     prisma.saleReturn.findMany({
       where: { customerId: customer.id, ...dateFilter },
       select: { id: true, number: true, total: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
     }),
+    // The parts of the payments that are applied to the invoices of this
+    // customer.
+    prisma.paymentAllocation.groupBy({
+      by: ['paymentId'],
+      where: {
+        sale: { customerId: customer.id, status: 'COMPLETED' },
+        payment: { reversedAt: null, ...paidAtFilter },
+      },
+      _sum: { amount: true },
+    }),
+    // The payments that were recorded before the allocations existed.
+    prisma.payment.findMany({
+      where: {
+        customerId: customer.id,
+        direction: 'RECEIVE',
+        reversedAt: null,
+        allocations: { none: {} },
+        saleId: { not: null },
+        ...paidAtFilter,
+      },
+      select: { id: true, number: true, amount: true, paidAt: true, reference: true },
+      orderBy: { paidAt: 'asc' },
+    }),
   ]);
+
+  const allocatedPayments = await prisma.payment.findMany({
+    where: { id: { in: allocations.map((entry) => entry.paymentId) } },
+    select: { id: true, number: true, paidAt: true, reference: true },
+  });
 
   const raw: RawEntry[] = [
     ...sales.map(
@@ -81,7 +105,18 @@ export async function getCustomerLedger(options: LedgerOptions): Promise<PartyLe
         credit: Number(entry.total),
       }),
     ),
-    ...payments.map(
+    ...allocatedPayments.map((payment): RawEntry => {
+      const applied = allocations.find((entry) => entry.paymentId === payment.id);
+      return {
+        date: payment.paidAt,
+        type: 'PAYMENT',
+        reference: payment.number,
+        description: payment.reference ? `Payment (${payment.reference})` : 'Payment received',
+        debit: 0,
+        credit: Number(applied?._sum.amount ?? 0),
+      };
+    }),
+    ...legacyPayments.map(
       (payment): RawEntry => ({
         date: payment.paidAt,
         type: 'PAYMENT',
@@ -91,7 +126,9 @@ export async function getCustomerLedger(options: LedgerOptions): Promise<PartyLe
         credit: Number(payment.amount),
       }),
     ),
-  ].sort((a, b) => a.date.getTime() - b.date.getTime());
+  ]
+    .filter((entry) => matchesType(entry.type, options.entryType))
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
 
   const openingBalance = Number(customer.openingBalance);
   const entries = applyRunningBalance(raw, openingBalance);
@@ -118,29 +155,45 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
   if (!supplier) throw AppError.notFound('Supplier not found');
 
   const dateFilter = buildDateFilter(options.from, options.to);
+  const paidAtFilter = buildPaidAtFilter(options.from, options.to);
 
-  const [purchases, payments, returns] = await Promise.all([
+  const [purchases, returns, allocations, legacyPayments] = await Promise.all([
     prisma.purchase.findMany({
       where: { supplierId: supplier.id, status: 'COMPLETED', ...dateFilter },
-      select: {
-        id: true,
-        referenceNumber: true,
-        total: true,
-        createdAt: true,
-      },
+      select: { id: true, referenceNumber: true, total: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
-    }),
-    prisma.payment.findMany({
-      where: { supplierId: supplier.id, direction: 'PAY', reversedAt: null, ...dateFilter },
-      select: { id: true, number: true, amount: true, paidAt: true, reference: true },
-      orderBy: { paidAt: 'asc' },
     }),
     prisma.purchaseReturn.findMany({
       where: { supplierId: supplier.id, ...dateFilter },
       select: { id: true, number: true, total: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
     }),
+    prisma.paymentAllocation.groupBy({
+      by: ['paymentId'],
+      where: {
+        purchase: { supplierId: supplier.id, status: 'COMPLETED' },
+        payment: { reversedAt: null, ...paidAtFilter },
+      },
+      _sum: { amount: true },
+    }),
+    prisma.payment.findMany({
+      where: {
+        supplierId: supplier.id,
+        direction: 'PAY',
+        reversedAt: null,
+        allocations: { none: {} },
+        purchaseId: { not: null },
+        ...paidAtFilter,
+      },
+      select: { id: true, number: true, amount: true, paidAt: true, reference: true },
+      orderBy: { paidAt: 'asc' },
+    }),
   ]);
+
+  const allocatedPayments = await prisma.payment.findMany({
+    where: { id: { in: allocations.map((entry) => entry.paymentId) } },
+    select: { id: true, number: true, paidAt: true, reference: true },
+  });
 
   const raw: RawEntry[] = [
     ...purchases.map(
@@ -165,7 +218,18 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
         credit: 0,
       }),
     ),
-    ...payments.map(
+    ...allocatedPayments.map((payment): RawEntry => {
+      const applied = allocations.find((entry) => entry.paymentId === payment.id);
+      return {
+        date: payment.paidAt,
+        type: 'PAYMENT',
+        reference: payment.number,
+        description: payment.reference ? `Payment (${payment.reference})` : 'Payment made',
+        debit: Number(applied?._sum.amount ?? 0),
+        credit: 0,
+      };
+    }),
+    ...legacyPayments.map(
       (payment): RawEntry => ({
         date: payment.paidAt,
         type: 'PAYMENT',
@@ -175,7 +239,9 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
         credit: 0,
       }),
     ),
-  ].sort((a, b) => a.date.getTime() - b.date.getTime());
+  ]
+    .filter((entry) => matchesType(entry.type, options.entryType))
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
 
   const openingBalance = Number(supplier.openingBalance);
   const entries = applyRunningBalance(raw, openingBalance);
@@ -195,6 +261,12 @@ export async function getSupplierLedger(options: LedgerOptions): Promise<PartyLe
     closingBalance: closingBalanceOf(entries, openingBalance),
     entries,
   };
+}
+
+/** Keeps only the entries of the requested kind. */
+function matchesType(type: LedgerEntry['type'], entryType?: LedgerEntryType | null): boolean {
+  if (!entryType) return true;
+  return type === entryType;
 }
 
 /** The last entry holds the closing balance; with no entries it is the opening one. */
@@ -217,6 +289,15 @@ function buildDateFilter(
     createdAt.lte = end;
   }
   return { createdAt };
+}
+
+/** The same filter, but on the day the money was paid. */
+function buildPaidAtFilter(
+  from?: Date | null,
+  to?: Date | null,
+): { paidAt?: { gte?: Date; lte?: Date } } {
+  const createdAt = buildDateFilter(from, to).createdAt;
+  return createdAt ? { paidAt: createdAt } : {};
 }
 
 function applyRunningBalance(raw: RawEntry[], openingBalance: number): LedgerEntry[] {

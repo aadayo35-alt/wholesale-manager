@@ -7,6 +7,7 @@ import { broadcast, events } from '../lib/socket.js';
 import { balanceOf, paymentStatusOf } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
 import { piecesOf, weightedAverageCost } from './costing.js';
+import { syncPartyBalance } from './settlement.js';
 import type { PaymentStatus } from '@wholesale/constants';
 import type { Purchase, PurchaseItem } from '@wholesale/types';
 
@@ -191,11 +192,12 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
     // The amount paid at the counter is recorded as a payment, so the supplier
     // ledger and the payments list always tell the same story.
     if (paidAmount > 0) {
-      await tx.payment.create({
+      const payment = await tx.payment.create({
         data: {
           number: await nextPaymentNumber(),
           direction: 'PAY',
           amount: paidAmount,
+          allocatedAmount: paidAmount,
           method: 'CASH',
           purchaseId: created.id,
           supplierId: created.supplierId,
@@ -203,6 +205,10 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
           reference: referenceNumber,
           notes: 'Amount paid with the purchase',
         },
+      });
+
+      await tx.paymentAllocation.create({
+        data: { paymentId: payment.id, purchaseId: created.id, amount: paidAmount },
       });
     }
 
@@ -242,6 +248,10 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
         },
       });
     }
+
+    // The balance of the supplier is kept in the supplier row, so it always
+    // says the same as the sum of the open bills.
+    await syncPartyBalance(tx, 'SUPPLIER', created.supplierId);
 
     return created;
   });

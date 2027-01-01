@@ -7,6 +7,7 @@ import { broadcast, events } from '../lib/socket.js';
 import { balanceOf, paymentStatusOf } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
 import { piecesOf } from './costing.js';
+import { syncPartyBalance } from './settlement.js';
 import type { PaymentStatus, SaleStatus } from '@wholesale/constants';
 import type { Sale, SaleItem } from '@wholesale/types';
 
@@ -219,11 +220,12 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
     // The amount received at the counter is recorded as a payment, so the
     // customer ledger and the payments list always tell the same story.
     if (paidAmount > 0) {
-      await tx.payment.create({
+      const payment = await tx.payment.create({
         data: {
           number: await nextPaymentNumber(),
           direction: 'RECEIVE',
           amount: paidAmount,
+          allocatedAmount: paidAmount,
           method: 'CASH',
           saleId: created.id,
           customerId: created.customerId,
@@ -231,6 +233,10 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
           reference: invoiceNumber,
           notes: 'Amount received with the invoice',
         },
+      });
+
+      await tx.paymentAllocation.create({
+        data: { paymentId: payment.id, saleId: created.id, amount: paidAmount },
       });
     }
 
@@ -253,6 +259,10 @@ export async function createSale(input: SaleInput, userId: string | null): Promi
         },
       });
     }
+
+    // The balance of the customer is kept in the customer row, so it always
+    // says the same as the sum of the open invoices.
+    await syncPartyBalance(tx, 'CUSTOMER', created.customerId);
 
     return created;
   });

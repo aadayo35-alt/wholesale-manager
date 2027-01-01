@@ -26,7 +26,29 @@ export async function createPayment(req: Request, res: Response): Promise<void> 
   res.status(201).json({ data: payment });
 }
 
-export async function deletePayment(req: Request, res: Response): Promise<void> {
-  await paymentsService.deletePayment(req.params.id as string);
+export async function listOpenInvoices(req: Request, res: Response): Promise<void> {
+  const { customerId, supplierId, direction, limit } = req.query as unknown as {
+    customerId?: string;
+    supplierId?: string;
+    direction?: 'RECEIVE' | 'PAY';
+    limit: number;
+  };
+
+  res.json({
+    data: await paymentsService.listOpenInvoices({ customerId, supplierId, direction, limit }),
+  });
+}
+
+export async function allocatePayment(req: Request, res: Response): Promise<void> {
+  const payment = await paymentsService.allocatePayment(
+    req.params.id as string,
+    req.body.allocations,
+  );
+  res.json({ data: payment });
+}
+
+export async function reversePayment(req: Request, res: Response): Promise<void> {
+  const reason = (req.body?.reason ?? null) as string | null;
+  await paymentsService.reversePayment(req.params.id as string, reason);
   res.status(204).send();
 }

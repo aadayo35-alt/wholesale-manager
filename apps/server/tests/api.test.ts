@@ -1333,3 +1333,467 @@ describe('Phase 1 - units, average cost and cancellation', () => {
     expect(response.status).toBe(403);
   });
 });
+
+describe('Phase 2 settlement', () => {
+  // Every test of this block works on its own customer, supplier and product,
+  // so the numbers of the block do not depend on the other tests.
+  let ownCustomerId = '';
+  let ownSupplierId = '';
+  let ownProductId = '';
+
+  beforeAll(async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Settlement Customer', phone: '03007778888', openingBalance: 100 },
+    });
+    ownCustomerId = customer.body.data.id;
+
+    const supplier = await call<{ data: { id: string } }>('/suppliers', {
+      method: 'POST',
+      body: { name: 'Settlement Supplier', phone: '03009990000', openingBalance: 50 },
+    });
+    ownSupplierId = supplier.body.data.id;
+
+    const product = await call<{ data: { id: string } }>('/products', {
+      method: 'POST',
+      body: {
+        sku: 'PH2-SETTLE',
+        name: 'Settlement Product',
+        unit: 'PIECE',
+        purchasePrice: 20,
+        salePrice: 40,
+        stockQuantity: 200,
+        reorderLevel: 0,
+      },
+    });
+    ownProductId = product.body.data.id;
+  });
+
+  /** The balance of a customer as it is stored in the customer row. */
+  async function storedCustomerBalance(id: string): Promise<number> {
+    const customers = await call<{ data: { id: string; balance: number }[] }>('/customers');
+    const found = customers.body.data.find((entry) => entry.id === id);
+    return found?.balance ?? 0;
+  }
+
+  /** The balance of a supplier as it is stored in the supplier row. */
+  async function storedSupplierBalance(id: string): Promise<number> {
+    const suppliers = await call<{ data: { id: string; balance: number }[] }>('/suppliers');
+    const found = suppliers.body.data.find((entry) => entry.id === id);
+    return found?.balance ?? 0;
+  }
+
+  /** The balance of a customer, worked out from the open invoices. */
+  async function derivedCustomerBalance(id: string): Promise<number> {
+    const customer = await prisma.customer.findUnique({ where: { id } });
+    const grouped = await prisma.sale.aggregate({
+      where: { customerId: id, status: 'COMPLETED' },
+      _sum: { balance: true },
+    });
+    return Number(customer?.openingBalance ?? 0) + Number(grouped._sum.balance ?? 0);
+  }
+
+  /** The balance of a supplier, worked out from the open bills. */
+  async function derivedSupplierBalance(id: string): Promise<number> {
+    const supplier = await prisma.supplier.findUnique({ where: { id } });
+    const grouped = await prisma.purchase.aggregate({
+      where: { supplierId: id, status: 'COMPLETED' },
+      _sum: { balance: true },
+    });
+    return Number(supplier?.openingBalance ?? 0) + Number(grouped._sum.balance ?? 0);
+  }
+
+  async function makeSale(customer: string, quantity = 1, unitPrice = 40): Promise<any> {
+    const response = await call<{ data: { id: string; total: number; balance: number } }>('/sales', {
+      method: 'POST',
+      body: {
+        customerId: customer,
+        items: [{ productId: ownProductId, quantity, unitPrice, discount: 0 }],
+      },
+    });
+    expect(response.status).toBe(201);
+    return response.body.data;
+  }
+
+  async function makePurchase(supplier: string, quantity = 1, unitCost = 20): Promise<any> {
+    const response = await call<{ data: { id: string; total: number; balance: number } }>(
+      '/purchases',
+      {
+        method: 'POST',
+        body: {
+          supplierId: supplier,
+          items: [{ productId: ownProductId, quantity, unitCost }],
+        },
+      },
+    );
+    expect(response.status).toBe(201);
+    return response.body.data;
+  }
+
+  test('spreads one payment over two invoices', async () => {
+    const first = await makeSale(ownCustomerId, 2, 40);
+    const second = await makeSale(ownCustomerId, 1, 40);
+
+    const response = await call<{ data: { allocatedAmount: number; allocations: any[] } }>(
+      '/payments',
+      {
+        method: 'POST',
+        body: {
+          direction: 'RECEIVE',
+          amount: 100,
+          method: 'CASH',
+          customerId: ownCustomerId,
+          allocations: [
+            { saleId: first.id, amount: 60 },
+            { saleId: second.id, amount: 40 },
+          ],
+        },
+      },
+    );
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.allocatedAmount).toBe(100);
+    expect(response.body.data.allocations).toHaveLength(2);
+
+    const firstAfter = await call(`/sales/${first.id}`);
+    expect(firstAfter.body.data.balance).toBe(first.total - 60);
+    const secondAfter = await call(`/sales/${second.id}`);
+    expect(secondAfter.body.data.balance).toBe(0);
+  });
+
+  test('keeps an advance as money that is not applied yet', async () => {
+    const advance = await call<{ data: { id: string; allocatedAmount: number; unallocatedAmount: number } }>(
+      '/payments',
+      {
+        method: 'POST',
+        body: {
+          direction: 'RECEIVE',
+          amount: 500,
+          method: 'CASH',
+          customerId: ownCustomerId,
+        },
+      },
+    );
+
+    expect(advance.status).toBe(201);
+    expect(advance.body.data.allocatedAmount).toBe(0);
+    expect(advance.body.data.unallocatedAmount).toBe(500);
+
+    // The advance does not change what the customer owes yet.
+    const before = await storedCustomerBalance(ownCustomerId);
+    expect(before).toBe(await derivedCustomerBalance(ownCustomerId));
+
+    const sale = await makeSale(ownCustomerId, 3, 40);
+
+    const allocated = await call<{ data: { allocatedAmount: number; unallocatedAmount: number } }>(
+      `/payments/${advance.body.data.id}/allocate`,
+      { method: 'POST', body: { allocations: [{ saleId: sale.id, amount: 120 }] } },
+    );
+
+    expect(allocated.status).toBe(200);
+    expect(allocated.body.data.allocatedAmount).toBe(120);
+    expect(allocated.body.data.unallocatedAmount).toBe(380);
+
+    const after = await call(`/sales/${sale.id}`);
+    expect(after.body.data.balance).toBe(0);
+  });
+
+  test('refuses to allocate more than the payment holds', async () => {
+    const sale = await makeSale(ownCustomerId, 1, 40);
+    const advance = await call<{ data: { id: string } }>('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 50,
+        method: 'CASH',
+        customerId: ownCustomerId,
+      },
+    });
+
+    const response = await call(`/payments/${advance.body.data.id}/allocate`, {
+      method: 'POST',
+      body: { allocations: [{ saleId: sale.id, amount: 80 }] },
+    });
+    expect(response.status).toBe(409);
+    expect(response.body.error.message).toContain('still free');
+  });
+
+  test('lists the invoices that still have money owed on them', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Open Invoice Customer', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    const open = await makeSale(id, 2, 40);
+    await call('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 80,
+        method: 'CASH',
+        customerId: id,
+        saleId: open.id,
+      },
+    });
+
+    const response = await call<{ data: any[] }>(
+      `/payments/open-invoices?customerId=${id}&direction=RECEIVE`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(0);
+  });
+
+  test('shows an open invoice with the money that is still owed', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Open Invoice Customer Two', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    const sale = await makeSale(id, 2, 40);
+
+    const response = await call<{ data: any[] }>(
+      `/payments/open-invoices?customerId=${id}&direction=RECEIVE`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(1);
+    expect(response.body.data[0].id).toBe(sale.id);
+    expect(response.body.data[0].balance).toBe(sale.total);
+  });
+
+  test('reversing a payment opens the invoice again', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Reversal Customer', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    const sale = await makeSale(id, 2, 40);
+    const payment = await call<{ data: { id: string } }>('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 80,
+        method: 'CASH',
+        customerId: id,
+        saleId: sale.id,
+      },
+    });
+
+    const balanceAfterPayment = await storedCustomerBalance(id);
+
+    const response = await call(`/payments/${payment.body.data.id}`, { method: 'DELETE' });
+    expect(response.status).toBe(204);
+
+    // The payment is kept, only the money it settled is given back.
+    const kept = await call(`/payments/${payment.body.data.id}`);
+    expect(kept.status).toBe(200);
+    expect(kept.body.data.reversedAt).not.toBeNull();
+
+    const after = await call(`/sales/${sale.id}`);
+    expect(after.body.data.balance).toBe(sale.total);
+    expect(after.body.data.paymentStatus).toBe('UNPAID');
+
+    expect(await storedCustomerBalance(id)).toBe(balanceAfterPayment + 80);
+    expect(await storedCustomerBalance(id)).toBe(await derivedCustomerBalance(id));
+  });
+
+  test('a cashier may not reverse a payment', async () => {
+    const email = `cashier-${randomUUID().slice(0, 8)}@wholesale.test`;
+    await prisma.user.create({
+      data: {
+        name: 'Phase 2 Cashier',
+        email,
+        passwordHash: await bcrypt.hash('CashierPass123!', 12),
+        role: 'CASHIER',
+      },
+    });
+
+    const login = await call<{ data: { token: string } }>('/auth/login', {
+      method: 'POST',
+      auth: false,
+      body: { email, password: 'CashierPass123!' },
+    });
+    const cashierToken = login.body.data.token;
+
+    const payment = await call<{ data: { id: string } }>('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 10,
+        method: 'CASH',
+        customerId: ownCustomerId,
+      },
+    });
+
+    const response = await call(`/payments/${payment.body.data.id}`, {
+      method: 'DELETE',
+      token: cashierToken,
+    });
+    expect(response.status).toBe(403);
+  });
+
+  test('cancelling an invoice gives the money back', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Cancel Customer', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    const sale = await makeSale(id, 2, 40);
+    const payment = await call<{ data: { id: string } }>('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 80,
+        method: 'CASH',
+        customerId: id,
+        saleId: sale.id,
+      },
+    });
+
+    const response = await call(`/sales/${sale.id}/cancel`, {
+      method: 'POST',
+      body: { reason: 'test' },
+    });
+    expect(response.status).toBe(200);
+
+    const kept = await call(`/payments/${payment.body.data.id}`);
+    expect(kept.body.data.reversedAt).not.toBeNull();
+
+    expect(await storedCustomerBalance(id)).toBe(0);
+    expect(await storedCustomerBalance(id)).toBe(await derivedCustomerBalance(id));
+  });
+
+  test('a return lowers the balance of the customer', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Return Customer', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    const sale = await makeSale(id, 2, 40);
+    const before = await storedCustomerBalance(id);
+    expect(before).toBe(sale.total);
+
+    const response = await call('/sale-returns', {
+      method: 'POST',
+      body: {
+        saleId: sale.id,
+        customerId: id,
+        items: [{ productId: ownProductId, quantity: 1, unitPrice: 40 }],
+      },
+    });
+    expect(response.status).toBe(201);
+
+    const after = await storedCustomerBalance(id);
+    expect(after).toBeLessThan(before);
+    expect(after).toBe(await derivedCustomerBalance(id));
+  });
+
+  test('a purchase and a purchase return move the balance of the supplier', async () => {
+    const supplier = await call<{ data: { id: string } }>('/suppliers', {
+      method: 'POST',
+      body: { name: 'Return Supplier', openingBalance: 0 },
+    });
+    const id = supplier.body.data.id;
+
+    const purchase = await makePurchase(id, 2, 20);
+    expect(await storedSupplierBalance(id)).toBe(purchase.total);
+
+    const response = await call('/purchase-returns', {
+      method: 'POST',
+      body: {
+        purchaseId: purchase.id,
+        supplierId: id,
+        items: [{ productId: ownProductId, quantity: 1, unitCost: 20 }],
+      },
+    });
+    expect(response.status).toBe(201);
+
+    const after = await storedSupplierBalance(id);
+    expect(after).toBeLessThan(purchase.total);
+    expect(after).toBe(await derivedSupplierBalance(id));
+  });
+
+  test('the closing balance of the ledger is the balance of the khata', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Ledger Customer', openingBalance: 250 },
+    });
+    const id = customer.body.data.id;
+
+    const sale = await makeSale(id, 2, 40);
+    await call('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 30,
+        method: 'CASH',
+        customerId: id,
+        saleId: sale.id,
+      },
+    });
+
+    const ledger = await call<{ data: { closingBalance: number } }>(
+      `/ledger/customer?partyId=${id}`,
+    );
+    expect(ledger.status).toBe(200);
+    expect(ledger.body.data.closingBalance).toBe(await storedCustomerBalance(id));
+  });
+
+  test('the ledger can be narrowed down to one kind of entry', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Filter Customer', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    const sale = await makeSale(id, 1, 40);
+    await call('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 15,
+        method: 'CASH',
+        customerId: id,
+        saleId: sale.id,
+      },
+    });
+
+    const response = await call<{ data: { entries: any[] } }>(
+      `/ledger/customer?partyId=${id}&entryType=PAYMENT`,
+    );
+    expect(response.status).toBe(200);
+    expect(response.body.data.entries.length).toBeGreaterThan(0);
+    for (const entry of response.body.data.entries) {
+      expect(entry.type).toBe('PAYMENT');
+    }
+  });
+
+  test('an advance that is not applied does not show in the ledger', async () => {
+    const customer = await call<{ data: { id: string } }>('/customers', {
+      method: 'POST',
+      body: { name: 'Advance Customer', openingBalance: 0 },
+    });
+    const id = customer.body.data.id;
+
+    await call('/payments', {
+      method: 'POST',
+      body: {
+        direction: 'RECEIVE',
+        amount: 500,
+        method: 'CASH',
+        customerId: id,
+      },
+    });
+
+    const ledger = await call<{ data: { closingBalance: number; entries: any[] } }>(
+      `/ledger/customer?partyId=${id}`,
+    );
+    expect(ledger.status).toBe(200);
+    expect(ledger.body.data.closingBalance).toBe(0);
+    expect(ledger.body.data.entries).toHaveLength(0);
+  });
+});

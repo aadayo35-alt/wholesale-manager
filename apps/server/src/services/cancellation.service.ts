@@ -13,6 +13,57 @@ import {
   averageCostAfterAddingValue,
   averageCostAfterRemovingValue,
 } from './costing.js';
+import { syncInvoice } from './settlement.js';
+import type { Prisma } from '@prisma/client';
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * Reverses the payments that settle the invoice that is being cancelled.
+ *
+ * A payment that settles this invoice and nothing else is reversed, so the
+ * money is given back. A payment that also settles another invoice is kept
+ * as it is: the part that pointed at this invoice simply stops counting,
+ * because the invoice is cancelled.
+ */
+async function reversePaymentsOfInvoice(
+  tx: Tx,
+  kind: 'SALE' | 'PURCHASE',
+  invoiceId: string,
+  fallbackReason: string,
+  reason: string | null,
+): Promise<void> {
+  const where = kind === 'SALE' ? { saleId: invoiceId } : { purchaseId: invoiceId };
+
+  const payments = await tx.payment.findMany({
+    where: {
+      reversedAt: null,
+      OR: [
+        { allocations: { some: where } },
+        { ...(kind === 'SALE' ? { saleId: invoiceId } : { purchaseId: invoiceId }), allocations: { none: {} } },
+      ],
+    },
+    select: { id: true, allocations: { select: { saleId: true, purchaseId: true } } },
+  });
+
+  for (const payment of payments) {
+    const touchesOnlyThisInvoice = payment.allocations.every((allocation) =>
+      kind === 'SALE'
+        ? allocation.saleId === invoiceId
+        : allocation.purchaseId === invoiceId,
+    );
+
+    if (!touchesOnlyThisInvoice) continue;
+
+    await tx.payment.update({
+      where: { id: payment.id },
+      data: {
+        reversedAt: new Date(),
+        reversalReason: reason ?? fallbackReason,
+      },
+    });
+  }
+}
 
 /**
  * Cancels a sale.
@@ -73,14 +124,11 @@ export async function cancelSale(
       });
     }
 
-    // The payments are reversed, not deleted, so the money trail stays whole.
-    await tx.payment.updateMany({
-      where: { saleId: sale.id, reversedAt: null },
-      data: {
-        reversedAt: new Date(),
-        reversalReason: reason ?? `Invoice ${sale.invoiceNumber} cancelled`,
-      },
-    });
+    // The payments that belong to this invoice alone are reversed, not
+    // deleted, so the money trail stays whole. A payment that also settles
+    // another invoice is kept; the part that pointed at this invoice simply
+    // stops counting.
+    await reversePaymentsOfInvoice(tx, 'SALE', sale.id, `Invoice ${sale.invoiceNumber} cancelled`, reason);
 
     await tx.sale.update({
       where: { id: sale.id },
@@ -93,6 +141,10 @@ export async function cancelSale(
         balance: 0,
       },
     });
+
+    // The invoice and the balance of the customer are rewritten from the
+    // allocations, in the same transaction.
+    await syncInvoice(tx, 'SALE', sale.id);
   });
 
   broadcast(events.SALE_CREATED, { id: sale.id, invoiceNumber: sale.invoiceNumber, cancelled: true });
@@ -166,13 +218,13 @@ export async function cancelPurchase(
       });
     }
 
-    await tx.payment.updateMany({
-      where: { purchaseId: purchase.id, reversedAt: null },
-      data: {
-        reversedAt: new Date(),
-        reversalReason: reason ?? `Purchase ${purchase.referenceNumber} cancelled`,
-      },
-    });
+    await reversePaymentsOfInvoice(
+      tx,
+      'PURCHASE',
+      purchase.id,
+      `Purchase ${purchase.referenceNumber} cancelled`,
+      reason,
+    );
 
     await tx.purchase.update({
       where: { id: purchase.id },
@@ -185,6 +237,10 @@ export async function cancelPurchase(
         balance: 0,
       },
     });
+
+    // The bill and the balance of the supplier are rewritten from the
+    // allocations, in the same transaction.
+    await syncInvoice(tx, 'PURCHASE', purchase.id);
   });
 
   broadcast(events.PURCHASE_CREATED, {

@@ -14,6 +14,7 @@ import {
   averageCostAfterRemovingValue,
   piecesOf,
 } from './costing.js';
+import { syncPartyBalance } from './settlement.js';
 import type { PurchaseReturn, PurchaseReturnItem, SaleReturn, SaleReturnItem } from '@wholesale/types';
 
 export interface SaleReturnInput {
@@ -329,6 +330,10 @@ export async function createSaleReturn(
       });
     }
 
+    // The balance of the customer is kept in the customer row, so it always
+    // says the same as the sum of the open invoices.
+    await syncPartyBalance(tx, 'CUSTOMER', customerId);
+
     return entry;
   });
 
@@ -582,6 +587,10 @@ export async function createPurchaseReturn(
         },
       });
     }
+
+    // The balance of the supplier is kept in the supplier row, so it always
+    // says the same as the sum of the open bills.
+    await syncPartyBalance(tx, 'SUPPLIER', supplierId);
 
     return entry;
   });

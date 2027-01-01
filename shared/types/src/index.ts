@@ -293,6 +293,25 @@ export interface PaymentAllocation {
   createdAt: string;
 }
 
+/**
+ * An invoice that still has money owed on it.
+ *
+ * This is what the shopkeeper picks from when a payment is spread over more
+ * than one invoice.
+ */
+export interface OpenInvoice {
+  id: string;
+  kind: 'SALE' | 'PURCHASE';
+  /** The invoice number or the purchase reference. */
+  reference: string;
+  partyId: string | null;
+  partyName: string | null;
+  total: number;
+  paidAmount: number;
+  balance: number;
+  createdAt: string;
+}
+
 export interface Payment {
   id: string;
   number: string;

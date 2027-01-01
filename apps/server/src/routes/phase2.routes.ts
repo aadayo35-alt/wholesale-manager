@@ -3,11 +3,13 @@
  */
 import { Router } from 'express';
 import {
+  allocatePaymentSchema,
   createPaymentSchema,
   createPurchaseReturnSchema,
   createSaleReturnSchema,
   createStockAdjustmentSchema,
   ledgerQuerySchema,
+  listOpenInvoicesSchema,
   listQuerySchema,
   reportQuerySchema,
 } from '@wholesale/validation';
@@ -28,6 +30,12 @@ paymentsRouter.get(
   validate({ query: listQuerySchema }),
   asyncHandler(paymentsController.listPayments),
 );
+paymentsRouter.get(
+  '/payments/open-invoices',
+  requireAuth,
+  validate({ query: listOpenInvoicesSchema }),
+  asyncHandler(paymentsController.listOpenInvoices),
+);
 paymentsRouter.get('/payments/:id', requireAuth, asyncHandler(paymentsController.getPayment));
 paymentsRouter.post(
   '/payments',
@@ -35,11 +43,17 @@ paymentsRouter.post(
   validate({ body: createPaymentSchema }),
   asyncHandler(paymentsController.createPayment),
 );
+paymentsRouter.post(
+  '/payments/:id/allocate',
+  requireAuth,
+  validate({ body: allocatePaymentSchema }),
+  asyncHandler(paymentsController.allocatePayment),
+);
 paymentsRouter.delete(
   '/payments/:id',
   requireAuth,
   requireRole('OWNER', 'MANAGER'),
-  asyncHandler(paymentsController.deletePayment),
+  asyncHandler(paymentsController.reversePayment),
 );
 
 export const adjustmentsRouter = Router();

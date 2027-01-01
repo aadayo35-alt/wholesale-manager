@@ -16,7 +16,21 @@ import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
 import { effectiveTotal } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
-import { syncInvoice, syncPayment } from './settlement.js';
+import {
+  effectiveAllocatedAmount,
+  syncInvoice,
+  syncPayment,
+  syncPartyBalance,
+} from './settlement.js';
+import { ensureChartOfAccounts, round2 } from './accounting.service.js';
+import {
+  ensurePaymentPosted,
+  postAdvanceApplication,
+  postPayment,
+  reverseSource,
+  sourceIdOf,
+  type AdvanceKind,
+} from './accounting-posting.service.js';
 import type { PaymentDirection, PaymentMethod } from '@wholesale/constants';
 import type { OpenInvoice, Payment } from '@wholesale/types';
 
@@ -267,6 +281,11 @@ export async function createPayment(input: PaymentInput, userId: string | null):
   const allocations = normalizeAllocations(input);
 
   const paymentId = await prisma.$transaction(async (tx) => {
+    // The book of the shop is written in the same transaction as the payment,
+    // so the money, the khata and the ledger always agree. If the ledger
+    // refuses the entry, the whole payment is rolled back with it.
+    await ensureChartOfAccounts(tx);
+
     const { targets, customerId, supplierId } = await resolveTargets(tx, allocations, input.direction, {
       customerId: input.customerId ?? null,
       supplierId: input.supplierId ?? null,
@@ -322,6 +341,22 @@ export async function createPayment(input: PaymentInput, userId: string | null):
       });
     }
 
+    // The money moves the cash or the bank of the shop. The part that is
+    // used on bills settles what the party owes; the rest stays on the
+    // account of the party as an advance.
+    await postPayment(tx, {
+      id: created.id,
+      number: created.number,
+      direction: input.direction,
+      amount: Number(input.amount),
+      method: input.method,
+      customerId,
+      supplierId,
+      paidAt: created.paidAt,
+      allocated: round2(allocatedTotal),
+      unallocated: round2(Number(input.amount) - allocatedTotal),
+    });
+
     // The invoices and the balance of the party are rewritten from the
     // allocations, in the same transaction.
     const touched = new Set<string>();
@@ -331,6 +366,9 @@ export async function createPayment(input: PaymentInput, userId: string | null):
       touched.add(key);
       await syncInvoice(tx, target.kind, target.id);
     }
+
+    await syncPartyBalance(tx, 'CUSTOMER', customerId);
+    await syncPartyBalance(tx, 'SUPPLIER', supplierId);
 
     return created.id;
   });
@@ -367,7 +405,8 @@ export async function allocatePayment(
       throw AppError.conflict('This payment was reversed and cannot be allocated');
     }
 
-    const available = Number(payment.amount) - Number(payment.allocatedAmount);
+    const alreadyAllocated = await effectiveAllocatedAmount(tx, payment.id);
+    const available = round2(Number(payment.amount) - alreadyAllocated);
     const wanted = allocations.reduce((sum, entry) => sum + Number(entry.amount), 0);
     if (wanted - available > 0.001) {
       throw AppError.conflict(
@@ -380,14 +419,49 @@ export async function allocatePayment(
       supplierId: payment.supplierId,
     });
 
-    for (const allocation of allocations) {
-      await tx.paymentAllocation.create({
+    // The money of the payment has to be in the book before it can be used on
+    // a bill: the cash moves to the advance account of the party first, and
+    // only then from the advance account to the bill.
+    await ensureChartOfAccounts(tx);
+    await ensurePaymentPosted(tx, {
+      id: payment.id,
+      number: payment.number,
+      direction: payment.direction as 'RECEIVE' | 'PAY',
+      amount: Number(payment.amount),
+      method: payment.method,
+      customerId: payment.customerId,
+      supplierId: payment.supplierId,
+      paidAt: payment.paidAt,
+      allocated: round2(alreadyAllocated),
+      unallocated: round2(Number(payment.amount) - alreadyAllocated),
+    });
+
+    const kind: AdvanceKind = payment.direction === 'RECEIVE' ? 'CUSTOMER' : 'SUPPLIER';
+    const partyId = kind === 'CUSTOMER' ? payment.customerId : payment.supplierId;
+
+    for (const [index, allocation] of allocations.entries()) {
+      const link = await tx.paymentAllocation.create({
         data: {
           paymentId: payment.id,
           saleId: allocation.saleId ?? null,
           purchaseId: allocation.purchaseId ?? null,
           amount: Number(allocation.amount),
         },
+      });
+
+      // The money does not move a second time: it only leaves the advance
+      // account of the party and settles what is owed.
+      const reference = targets[index]?.reference ?? '';
+      await postAdvanceApplication(tx, {
+        allocationId: link.id,
+        kind,
+        partyId,
+        amount: Number(allocation.amount),
+        date: new Date(),
+        memo:
+          kind === 'CUSTOMER'
+            ? `Advance ${payment.number} used on invoice ${reference}`
+            : `Advance ${payment.number} used on purchase ${reference}`,
       });
     }
 
@@ -423,6 +497,8 @@ export async function reversePayment(id: string, reason: string | null = null): 
   if (!payment) throw AppError.notFound('Payment not found');
   if (payment.reversedAt) throw AppError.conflict('This payment is already reversed');
 
+  const memo = `Payment ${payment.number} reversed`;
+
   await prisma.$transaction(async (tx) => {
     await tx.payment.update({
       where: { id },
@@ -431,6 +507,20 @@ export async function reversePayment(id: string, reason: string | null = null): 
         reversalReason: reason ?? 'Payment reversed',
       },
     });
+
+    // The money that was used on bills goes back to the advance account of
+    // the party. Nothing is deleted: a new entry undoes the old one.
+    const allocations = await tx.paymentAllocation.findMany({
+      where: { paymentId: id },
+      select: { id: true },
+    });
+    for (const allocation of allocations) {
+      await reverseSource(tx, 'ALLOCATION', sourceIdOf('ALLOCATION', allocation.id), memo);
+    }
+
+    // The entry of the payment itself is undone, so the cash or the bank of
+    // the shop gets the money back.
+    await reverseSource(tx, 'PAYMENT', sourceIdOf('PAYMENT', id), memo);
 
     const touched = new Set<string>();
     for (const allocation of payment.allocations) {
@@ -447,6 +537,9 @@ export async function reversePayment(id: string, reason: string | null = null): 
         await syncInvoice(tx, 'PURCHASE', allocation.purchaseId);
       }
     }
+
+    await syncPartyBalance(tx, 'CUSTOMER', payment.customerId);
+    await syncPartyBalance(tx, 'SUPPLIER', payment.supplierId);
   });
 
   broadcast(events.DASHBOARD_UPDATED, { reason: 'payment_reversed' });

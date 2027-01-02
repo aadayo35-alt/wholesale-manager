@@ -28,6 +28,7 @@ import {
   round2,
   type Tx,
 } from './accounting.service.js';
+import { adjustmentCostPerPiece } from './costing.js';
 
 /**
  * The cash and the bank of the day the accounting starts.
@@ -221,26 +222,48 @@ async function readPurchases(tx: Tx): Promise<PurchaseRecord[]> {
   }));
 }
 
-/** Reads the sale returns of the shop into the shape the book needs. */
+/**
+ * Reads the sale returns of the shop into the shape the book needs.
+ *
+ * The goods that came back are worth what they cost on the invoice they came
+ * from, so the invoice is read as well. Only when the invoice cannot be found
+ * - an old record without one - the average cost of the product is used.
+ */
 async function readSaleReturns(tx: Tx): Promise<SaleReturnRecord[]> {
   const returns = await tx.saleReturn.findMany({
     where: { status: { not: 'CANCELLED' } },
-    include: { items: { include: { product: { select: { avgCost: true } } } } },
+    include: {
+      items: { include: { product: { select: { avgCost: true } } } },
+      sale: { include: { items: true } },
+    },
     orderBy: { createdAt: 'asc' },
   });
 
-  return returns.map((saleReturn) => ({
-    id: saleReturn.id,
-    number: saleReturn.number,
-    customerId: saleReturn.customerId,
-    createdAt: saleReturn.createdAt,
-    total: Number(saleReturn.total),
-    taxAmount: Number(saleReturn.taxAmount),
-    items: saleReturn.items.map((item) => ({
-      productId: item.productId,
-      cost: costOfPiece(item.pieceQuantity, 0, item.product.avgCost),
-    })),
-  }));
+  return returns.map((saleReturn) => {
+    const saleItems = saleReturn.sale?.items ?? [];
+
+    return {
+      id: saleReturn.id,
+      number: saleReturn.number,
+      customerId: saleReturn.customerId,
+      createdAt: saleReturn.createdAt,
+      total: Number(saleReturn.total),
+      taxAmount: Number(saleReturn.taxAmount),
+      items: saleReturn.items.map((item) => {
+        // The cost of the goods comes from the line of the invoice they came
+        // from, exactly like the live return does.
+        const saleItem = saleItems.find((candidate) => candidate.productId === item.productId);
+        const perPiece = saleItem
+          ? Number(saleItem.unitCost)
+          : Number(item.product.avgCost ?? 0);
+
+        return {
+          productId: item.productId,
+          cost: round2(item.pieceQuantity * perPiece),
+        };
+      }),
+    };
+  });
 }
 
 /** Reads the purchase returns of the shop into the shape the book needs. */
@@ -264,25 +287,90 @@ async function readPurchaseReturns(tx: Tx): Promise<PurchaseReturnRecord[]> {
   }));
 }
 
-/** Reads the stock adjustments of the shop into the shape the book needs. */
+/**
+ * Reads the stock adjustments of the shop into the shape the book needs.
+ *
+ * How much the stock changed is taken from the stock movement of the
+ * adjustment: the movement carries the signed change of the stock, which is
+ * the only place where the old balance before a recount is written down. When
+ * a movement is missing, the change is worked out from the record itself:
+ * goods that were added grew the stock, goods that were taken away shrank it.
+ * A recount that has no movement cannot be worked out, so it is left alone.
+ */
 async function readAdjustments(tx: Tx): Promise<AdjustmentRecord[]> {
   const adjustments = await tx.stockAdjustment.findMany({
-    include: { product: { select: { avgCost: true } } },
+    include: { product: { select: { avgCost: true, purchasePrice: true } } },
     orderBy: { createdAt: 'asc' },
   });
 
-  return adjustments.map((adjustment) => {
-    const delta =
-      adjustment.type === 'SET'
-        ? Number(adjustment.balanceAfter) - Number(adjustment.quantity)
-        : adjustment.type === 'ADD'
-          ? Number(adjustment.quantity)
-          : -Number(adjustment.quantity);
+  const movements = await tx.stockMovement.findMany({
+    where: { type: 'ADJUSTMENT' },
+    orderBy: { createdAt: 'asc' },
+  });
 
-    const cost =
-      Number(adjustment.unitCost) > 0
-        ? Number(adjustment.unitCost)
-        : Number(adjustment.product.avgCost ?? 0);
+  const movementOf = new Map<string, number>();
+  for (const movement of movements) {
+    if (!movement.reference) continue;
+    // The first movement of a number is the one that belongs to the record.
+    if (!movementOf.has(movement.reference)) {
+      movementOf.set(movement.reference, movement.quantity);
+    }
+  }
+
+  // The adjustments that are already in the book carry the value they were
+  // written with, so the same value is used here. Without this the two books
+  // would say different things about the same correction of the stock.
+  const written = await tx.journalEntry.findMany({
+    where: { sourceType: 'ADJUSTMENT' },
+    include: { lines: { include: { account: { select: { code: true } } } } },
+  });
+  const writtenOf = new Map<string, number>();
+  for (const entry of written) {
+    const inventory = entry.lines.find(
+      (line) => line.account.code === ACCOUNT_CODES.INVENTORY,
+    );
+    if (!inventory) continue;
+    // A positive number means the stock grew, a negative one that it shrank.
+    writtenOf.set(
+      entry.sourceId,
+      round2(Number(inventory.debit) - Number(inventory.credit)),
+    );
+  }
+
+  return adjustments.map((adjustment) => {
+    const sourceId = sourceIdOf('ADJUSTMENT', adjustment.id);
+    const writtenAmount = writtenOf.get(sourceId);
+
+    let delta: number;
+    let amount: number;
+
+    if (writtenAmount !== undefined) {
+      // The adjustment is already in the book: its value is known.
+      delta = writtenAmount >= 0 ? 1 : -1;
+      amount = Math.abs(writtenAmount);
+    } else {
+      const movement = movementOf.get(adjustment.number);
+      delta =
+        movement !== undefined
+          ? movement
+          : adjustment.type === 'ADD'
+            ? Number(adjustment.quantity)
+            : adjustment.type === 'SUBTRACT'
+              ? -Number(adjustment.quantity)
+              : 0;
+
+      // The cost of the goods follows the same rule as the live adjustment:
+      // goods that are added are worth what they cost, goods that go out are
+      // worth what the stock was worth.
+      const cost = adjustmentCostPerPiece({
+        type: adjustment.type,
+        unitCost: Number(adjustment.unitCost ?? 0),
+        avgCost: Number(adjustment.product.avgCost ?? 0),
+        purchasePrice: Number(adjustment.product.purchasePrice ?? 0),
+      });
+
+      amount = round2(Math.abs(delta) * cost);
+    }
 
     return {
       id: adjustment.id,
@@ -290,7 +378,7 @@ async function readAdjustments(tx: Tx): Promise<AdjustmentRecord[]> {
       productId: adjustment.productId,
       createdAt: adjustment.createdAt,
       delta,
-      amount: round2(Math.abs(delta) * cost),
+      amount,
     };
   });
 }
@@ -499,20 +587,30 @@ export async function runBackfill(): Promise<BackfillResult> {
     /* ---------------------------------------------------------------- */
     for (const purchase of purchases) {
       const stockAmount = round2(purchase.items.reduce((sum, item) => sum + item.cost, 0));
+      // The bill and the stock are normally worth the same. When they are not,
+      // the difference is written down as a cost, so the entry still balances.
+      const difference = round2(purchase.total - stockAmount);
+
+      const lines: Line[] = [
+        { accountCode: ACCOUNT_CODES.INVENTORY, debit: stockAmount },
+        {
+          accountCode: ACCOUNT_CODES.SUPPLIER_PAYABLES,
+          partyId: purchase.supplierId,
+          credit: purchase.total,
+        },
+      ];
+      if (difference > 0) {
+        lines.push({ accountCode: ACCOUNT_CODES.EXPENSES, credit: difference });
+      } else if (difference < 0) {
+        lines.push({ accountCode: ACCOUNT_CODES.EXPENSES, debit: -difference });
+      }
 
       await post({
         sourceType: 'PURCHASE',
         sourceId: sourceIdOf('PURCHASE', purchase.id),
         date: purchase.createdAt,
         memo: `Purchase ${purchase.referenceNumber}`,
-        lines: [
-          { accountCode: ACCOUNT_CODES.INVENTORY, debit: stockAmount },
-          {
-            accountCode: ACCOUNT_CODES.SUPPLIER_PAYABLES,
-            partyId: purchase.supplierId,
-            credit: purchase.total,
-          },
-        ],
+        lines,
       });
 
       // The amount that was paid without a payment record of its own. The
@@ -676,18 +774,27 @@ export async function runBackfill(): Promise<BackfillResult> {
 
     for (const purchaseReturn of purchaseReturns) {
       const cost = round2(purchaseReturn.items.reduce((sum, item) => sum + item.cost, 0));
+      // The goods go back to the supplier, so the stock is worth less and the
+      // shop owes the supplier less: the amount that is credited on the bill
+      // is taken off the account of the supplier. When the bill says a
+      // different amount than the goods are worth, the difference is written
+      // to the account of the purchase returns.
+      const difference = round2(purchaseReturn.total - cost);
 
       const lines: Line[] = [
-        { accountCode: ACCOUNT_CODES.PURCHASE_RETURNS, debit: purchaseReturn.total },
         {
           accountCode: ACCOUNT_CODES.SUPPLIER_PAYABLES,
           partyId: purchaseReturn.supplierId,
-          credit: purchaseReturn.total,
+          debit: purchaseReturn.total,
         },
       ];
       if (cost > 0) {
         lines.push({ accountCode: ACCOUNT_CODES.INVENTORY, credit: cost });
-        lines.push({ accountCode: ACCOUNT_CODES.COST_OF_GOODS_SOLD, debit: cost });
+      }
+      if (difference > 0) {
+        lines.push({ accountCode: ACCOUNT_CODES.PURCHASE_RETURNS, credit: difference });
+      } else if (difference < 0) {
+        lines.push({ accountCode: ACCOUNT_CODES.PURCHASE_RETURNS, debit: -difference });
       }
 
       await post({

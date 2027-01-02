@@ -8,6 +8,8 @@ import { balanceOf, paymentStatusOf } from './invoice-balance.js';
 import { nextPaymentNumber } from './payment-numbers.js';
 import { piecesOf, weightedAverageCost } from './costing.js';
 import { syncPartyBalance } from './settlement.js';
+import { ensureChartOfAccounts, round2 } from './accounting.service.js';
+import { postPayment, postPurchase } from './accounting-posting.service.js';
 import type { PaymentStatus } from '@wholesale/constants';
 import type { Purchase, PurchaseItem } from '@wholesale/types';
 
@@ -155,6 +157,11 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
   });
 
   const purchase = await prisma.$transaction(async (tx) => {
+    // The book of the shop is written in the same transaction as the purchase,
+    // so the bill, the stock and the ledger always agree. If the ledger
+    // refuses the entry, the whole purchase is rolled back with it.
+    await ensureChartOfAccounts(tx);
+
     let subtotal = 0;
 
     const lineItems = lines.map(({ item, unitLabel, pieceQuantity }) => {
@@ -189,6 +196,18 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
       },
     });
 
+    // The goods come into the stock and the shop owes the supplier the bill.
+    // The book is written in the same transaction as the purchase, so the
+    // stock, the bill and the ledger always agree.
+    await postPurchase(tx, {
+      id: created.id,
+      referenceNumber: created.referenceNumber,
+      supplierId: created.supplierId,
+      total: subtotal,
+      cost: round2(subtotal),
+      date: created.createdAt,
+    });
+
     // The amount paid at the counter is recorded as a payment, so the supplier
     // ledger and the payments list always tell the same story.
     if (paidAmount > 0) {
@@ -209,6 +228,21 @@ export async function createPurchase(input: PurchaseInput, userId: string | null
 
       await tx.paymentAllocation.create({
         data: { paymentId: payment.id, purchaseId: created.id, amount: paidAmount },
+      });
+
+      // The money that was paid leaves the cash of the shop and settles what
+      // the shop owes the supplier.
+      await postPayment(tx, {
+        id: payment.id,
+        number: payment.number,
+        direction: 'PAY',
+        amount: paidAmount,
+        method: 'CASH',
+        customerId: null,
+        supplierId: created.supplierId,
+        paidAt: payment.paidAt,
+        allocated: paidAmount,
+        unallocated: 0,
       });
     }
 

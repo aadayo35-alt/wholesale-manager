@@ -381,7 +381,15 @@ export async function postSaleReturn(
   });
 }
 
-/** Writes the entry of a purchase return. */
+/**
+ * Writes the entry of a purchase return.
+ *
+ * The goods go back to the supplier, so the stock is worth less and the shop
+ * owes the supplier less: the amount that is credited on the bill is taken
+ * off the account of the supplier. When the bill says a different amount than
+ * the goods are worth, the difference is written to the account of the
+ * purchase returns.
+ */
 export async function postPurchaseReturn(
   tx: Tx,
   entry: {
@@ -393,18 +401,24 @@ export async function postPurchaseReturn(
     date: Date;
   },
 ): Promise<void> {
+  const difference = round2(entry.total - entry.cost);
+
   const lines: JournalLineInput[] = [
-    { accountCode: ACCOUNT_CODES.PURCHASE_RETURNS, debit: entry.total },
     {
       accountCode: ACCOUNT_CODES.SUPPLIER_PAYABLES,
       partyId: entry.supplierId,
-      credit: entry.total,
+      debit: entry.total,
     },
   ];
 
   if (entry.cost > 0) {
     lines.push({ accountCode: ACCOUNT_CODES.INVENTORY, credit: entry.cost });
-    lines.push({ accountCode: ACCOUNT_CODES.COST_OF_GOODS_SOLD, debit: entry.cost });
+  }
+
+  if (difference > 0) {
+    lines.push({ accountCode: ACCOUNT_CODES.PURCHASE_RETURNS, credit: difference });
+  } else if (difference < 0) {
+    lines.push({ accountCode: ACCOUNT_CODES.PURCHASE_RETURNS, debit: -difference });
   }
 
   await postEntry(tx, {

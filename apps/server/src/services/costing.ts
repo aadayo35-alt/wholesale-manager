@@ -107,3 +107,28 @@ export function averageCostAfterAddingValue(
 export function roundCost(value: number): number {
   return Math.round(value * 10000) / 10000;
 }
+
+/**
+ * What one piece of a stock adjustment is worth.
+ *
+ * Goods that are added are worth what they cost: the owner can say the cost
+ * himself, and when he does not, they are worth what they would cost to buy
+ * now. Goods that go out and a recount are worth what the stock was worth,
+ * because the recount only says how many pieces are there, not what they
+ * cost. The live posting and the backfill use this same rule, so both books
+ * always say the same thing.
+ */
+export function adjustmentCostPerPiece(input: {
+  type: string;
+  unitCost?: number | null;
+  avgCost?: number | null;
+  purchasePrice?: number | null;
+}): number {
+  if (input.type === 'ADD') {
+    const recorded = Number(input.unitCost ?? 0);
+    if (recorded > 0) return recorded;
+    return Number(input.purchasePrice ?? 0);
+  }
+
+  return Number(input.avgCost ?? 0);
+}

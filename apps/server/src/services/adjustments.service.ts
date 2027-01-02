@@ -8,7 +8,9 @@
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { broadcast, events } from '../lib/socket.js';
-import { averageCostAfterRemoval, weightedAverageCost } from './costing.js';
+import { adjustmentCostPerPiece, averageCostAfterRemoval, weightedAverageCost } from './costing.js';
+import { ensureChartOfAccounts, round2 } from './accounting.service.js';
+import { postStockAdjustment } from './accounting-posting.service.js';
 import type { StockAdjustmentReason, StockAdjustmentType } from '@wholesale/constants';
 import type { StockAdjustment } from '@wholesale/types';
 
@@ -108,6 +110,10 @@ export async function createStockAdjustment(
   const number = await nextAdjustmentNumber();
 
   const adjustment = await prisma.$transaction(async (tx) => {
+    // The book of the shop is written in the same transaction as the
+    // correction of the stock, so the stock and the ledger always agree.
+    await ensureChartOfAccounts(tx);
+
     // Work out the delta and the resulting balance for each adjustment type.
     let delta: number;
     let balanceAfter: number;
@@ -135,16 +141,22 @@ export async function createStockAdjustment(
       select: { stockQuantity: true },
     });
 
-    // The average cost follows the stock. Goods that are added are taken at
-    // the given cost (or at the purchase price of the product), goods that are
-    // removed leave the average of what stays the same. A recount only says
-    // how many pieces are there, not what they cost, so the average cost is
-    // kept as it is.
+    // The average cost follows the stock. What one piece is worth is worked
+    // out by the same rule the backfill uses, so the two books always say
+    // the same thing: goods that are added are worth what they cost (the
+    // given cost, or what they would cost to buy now), goods that go out and
+    // a recount are worth what the stock was worth. A recount only says how
+    // many pieces are there, not what they cost, so the average cost is kept
+    // as it is.
+    const costPerPiece = adjustmentCostPerPiece({
+      type: input.type,
+      unitCost: input.unitCost === null || input.unitCost === undefined ? null : Number(input.unitCost),
+      avgCost: Number(product.avgCost),
+      purchasePrice: Number(product.purchasePrice),
+    });
+
     let avgCost = Number(product.avgCost);
     if (input.type === 'ADD' && delta > 0) {
-      const costPerPiece = input.unitCost && input.unitCost > 0
-        ? input.unitCost
-        : Number(product.purchasePrice);
       avgCost = weightedAverageCost(
         currentStock,
         Number(product.avgCost),
@@ -170,7 +182,7 @@ export async function createStockAdjustment(
       },
     });
 
-    return tx.stockAdjustment.create({
+    const adjustmentRow = await tx.stockAdjustment.create({
       data: {
         number,
         productId: product.id,
@@ -183,6 +195,19 @@ export async function createStockAdjustment(
         notes: input.notes ?? null,
       },
     });
+
+    // The correction of the stock is written in the book as well: goods that
+    // were written off are a loss of the shop, goods that were added are
+    // worth what they cost.
+    await postStockAdjustment(tx, {
+      id: adjustmentRow.id,
+      number: adjustmentRow.number,
+      delta,
+      amount: round2(Math.abs(delta) * costPerPiece),
+      date: adjustmentRow.createdAt,
+    });
+
+    return adjustmentRow;
   });
 
   const created = await prisma.stockAdjustment.findUnique({

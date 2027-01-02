@@ -15,6 +15,8 @@ import {
   piecesOf,
 } from './costing.js';
 import { syncPartyBalance } from './settlement.js';
+import { ensureChartOfAccounts, round2 } from './accounting.service.js';
+import { postPurchaseReturn, postSaleReturn } from './accounting-posting.service.js';
 import type { PurchaseReturn, PurchaseReturnItem, SaleReturn, SaleReturnItem } from '@wholesale/types';
 
 export interface SaleReturnInput {
@@ -235,6 +237,10 @@ export async function createSaleReturn(
   const number = await nextReturnNumber('RET');
 
   const created = await prisma.$transaction(async (tx) => {
+    // The book of the shop is written in the same transaction as the return,
+    // so the stock, the invoice and the ledger always agree.
+    await ensureChartOfAccounts(tx);
+
     let subtotal = 0;
     let taxAmount = 0;
 
@@ -296,6 +302,20 @@ export async function createSaleReturn(
         notes: input.notes ?? null,
         items: { create: lineItems },
       },
+    });
+
+    // The goods come back into the stock, so the inventory is worth what they
+    // cost again. The customer is credited with what they were charged.
+    await postSaleReturn(tx, {
+      id: entry.id,
+      number: entry.number,
+      customerId: entry.customerId,
+      total,
+      taxAmount,
+      cost: round2(
+        lines.reduce((sum, line) => sum + line.pieceQuantity * line.costPerPiece, 0),
+      ),
+      date: entry.createdAt,
     });
 
     // Returned goods go back into the inventory.
@@ -503,6 +523,8 @@ export async function createPurchaseReturn(
   const number = await nextPurchaseReturnNumber();
 
   const created = await prisma.$transaction(async (tx) => {
+    await ensureChartOfAccounts(tx);
+
     let subtotal = 0;
 
     const lineItems = lines.map(({ item, pieceQuantity, costPerPiece }) => {
@@ -555,6 +577,19 @@ export async function createPurchaseReturn(
         notes: input.notes ?? null,
         items: { create: lineItems },
       },
+    });
+
+    // The goods leave the stock again, so the inventory is worth less. The
+    // supplier is credited with what the goods are worth.
+    await postPurchaseReturn(tx, {
+      id: entry.id,
+      number: entry.number,
+      supplierId: entry.supplierId,
+      total: subtotal,
+      cost: round2(
+        lines.reduce((sum, line) => sum + line.pieceQuantity * line.costPerPiece, 0),
+      ),
+      date: entry.createdAt,
     });
 
     for (const line of lines) {

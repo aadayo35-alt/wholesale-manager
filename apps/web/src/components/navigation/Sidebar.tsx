@@ -3,6 +3,7 @@
  */
 import { NavLink } from 'react-router-dom';
 import { NAVIGATION, type NavigationItem } from '@wholesale/constants';
+import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/cn';
 import { getNavigationIcon } from './iconRegistry';
 import { Brand } from './Brand';
@@ -20,7 +21,12 @@ interface SidebarProps {
 }
 
 export function Sidebar({ shopName, onNavigate, className }: SidebarProps) {
+  const { user } = useAuth();
   const groups: NavigationItem['group'][] = ['main', 'management', 'system'];
+
+  // An item that is limited to certain roles is only shown to those roles.
+  const visible = (item: NavigationItem): boolean =>
+    !item.roles || (user ? item.roles.includes(user.role) : false);
 
   return (
     <aside className={cn('flex h-full flex-col bg-navy-900', className)}>
@@ -30,7 +36,7 @@ export function Sidebar({ shopName, onNavigate, className }: SidebarProps) {
 
       <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
         {groups.map((group) => {
-          const items = NAVIGATION.filter((item) => item.group === group);
+          const items = NAVIGATION.filter((item) => item.group === group && visible(item));
           if (items.length === 0) return null;
 
           return (

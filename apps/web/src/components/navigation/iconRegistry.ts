@@ -12,6 +12,7 @@ import {
   Factory,
   LayoutDashboard,
   Package,
+  Receipt,
   Settings,
   ShoppingCart,
   Truck,
@@ -31,6 +32,7 @@ const ICONS: Record<string, LucideIcon> = {
   Settings,
   Banknote,
   BookOpen,
+  Receipt,
 };
 
 export function getNavigationIcon(name: string): LucideIcon {

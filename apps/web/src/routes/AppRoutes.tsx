@@ -45,6 +45,9 @@ const LedgerPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import('@/pages/ReportsPage').then((module) => ({ default: module.ReportsPage })),
 );
+const ExpensesPage = lazy(() =>
+  import('@/pages/ExpensesPage').then((module) => ({ default: module.ExpensesPage })),
+);
 const SettingsPage = lazy(() =>
   import('@/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })),
 );
@@ -79,6 +82,7 @@ export function AppRoutes() {
             ['suppliers', SuppliersPage],
             ['payments', PaymentsPage],
             ['ledger', LedgerPage],
+            ['expenses', ExpensesPage],
             ['reports', ReportsPage],
             ['settings', SettingsPage],
           ] as const

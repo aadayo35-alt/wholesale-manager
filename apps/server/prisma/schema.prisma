@@ -61,6 +61,7 @@ model User {
   saleReturns SaleReturn[]
   purchaseReturns PurchaseReturn[]
   journalEntries JournalEntry[]
+  expenses    Expense[]
 
   @@index([role])
 }
@@ -405,6 +406,42 @@ model StockAdjustment {
 
   @@index([productId])
   @@index([createdAt])
+}
+
+/// Money the shop spent: an expense, a salary or the rent.
+///
+/// The expense is never deleted. A cancelled expense keeps its row and gets a
+/// new entry in the book that undoes the first one, the same way a cancelled
+/// invoice is treated.
+model Expense {
+  id       String @id @default(cuid())
+  /// The number of the expense in the book, for example "EXP-2027-0001".
+  number   String @unique
+  /// EXPENSE = an expense of the shop, SALARY = a salary, RENT = the rent.
+  kind     String
+  /// The category of the expense, for example "Electricity".
+  category String
+  amount   Decimal @db.Decimal(14, 2)
+  /// The day the money was spent. The entry in the book carries this day.
+  expenseDate DateTime
+  note     String?
+  /// The way the money was paid: CASH, BANK_TRANSFER, EASYPAISA or JAZZCASH.
+  paymentMethod String
+  /// The account of the shop that the money was spent on.
+  accountCode String
+  /// ACTIVE while the expense is in the book, CANCELLED after it was undone.
+  status   String    @default("ACTIVE")
+  cancelledAt DateTime?
+  cancelReason String?
+  userId   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([expenseDate])
+  @@index([kind])
+  @@index([status])
 }
 
 /// Goods returned by a customer against a sale.

@@ -16,7 +16,7 @@
  *  - An advance that is used on a bill is only moved from the advance account
  *    to the account of the bill. The cash does not move a second time.
  */
-import { ACCOUNT_CODES } from '@wholesale/constants';
+import { ACCOUNT_CODES, type JournalSourceType } from '@wholesale/constants';
 import {
   accountCodeForPaymentMethod,
   postEntry,
@@ -472,6 +472,51 @@ export async function postStockAdjustment(
     sourceType: 'ADJUSTMENT',
     sourceId: sourceIdOf('ADJUSTMENT', adjustment.id),
     lines,
+  });
+}
+
+/**
+ * Writes the entry of an expense, a salary or the rent.
+ *
+ * The money is spent on one account of the shop and it leaves one account of
+ * the shop, so the entry has two lines:
+ *
+ *  - the expense account is debited, the money was spent,
+ *  - the cash, the bank, Easypaisa or JazzCash is credited, the money left.
+ *
+ * The day of the entry is the day the money was spent, not the day the entry
+ * was written.
+ */
+export async function postExpense(
+  tx: Tx,
+  expense: {
+    id: string;
+    number: string;
+    kind: string;
+    category: string;
+    amount: number;
+    /** The day the money was spent. */
+    date: Date;
+    /** The account the money was spent on. */
+    accountCode: string;
+    /** The way the money was paid. */
+    paymentMethod: string;
+  },
+): Promise<void> {
+  const amount = round2(expense.amount);
+  if (amount <= 0) return;
+
+  const cash = accountCodeForPaymentMethod(expense.paymentMethod);
+
+  await postEntry(tx, {
+    date: expense.date,
+    memo: `${expense.kind === 'SALARY' ? 'Salary' : expense.kind === 'RENT' ? 'Rent' : 'Expense'} ${expense.number} - ${expense.category}`,
+    sourceType: expense.kind as JournalSourceType,
+    sourceId: sourceIdOf(expense.kind, expense.id),
+    lines: [
+      { accountCode: expense.accountCode, debit: amount },
+      { accountCode: cash, credit: amount },
+    ],
   });
 }
 

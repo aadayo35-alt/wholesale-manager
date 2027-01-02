@@ -4,10 +4,13 @@
 import { Router } from 'express';
 import {
   allocatePaymentSchema,
+  cancelSchema,
+  createExpenseSchema,
   createPaymentSchema,
   createPurchaseReturnSchema,
   createSaleReturnSchema,
   createStockAdjustmentSchema,
+  expenseListQuerySchema,
   ledgerQuerySchema,
   listOpenInvoicesSchema,
   listQuerySchema,
@@ -21,6 +24,7 @@ import * as adjustmentsController from '../controllers/adjustments.controller.js
 import * as returnsController from '../controllers/returns.controller.js';
 import * as ledgerController from '../controllers/ledger.controller.js';
 import * as reportsController from '../controllers/reports.controller.js';
+import * as expensesController from '../controllers/expenses.controller.js';
 
 export const paymentsRouter = Router();
 
@@ -121,4 +125,28 @@ reportsRouter.get(
   requireAuth,
   validate({ query: reportQuerySchema }),
   asyncHandler(reportsController.getReport),
+);
+
+export const expensesRouter = Router();
+
+expensesRouter.get(
+  '/expenses',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  validate({ query: expenseListQuerySchema }),
+  asyncHandler(expensesController.listExpenses),
+);
+expensesRouter.post(
+  '/expenses',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  validate({ body: createExpenseSchema }),
+  asyncHandler(expensesController.createExpense),
+);
+expensesRouter.post(
+  '/expenses/:id/cancel',
+  requireAuth,
+  requireRole('OWNER', 'MANAGER'),
+  validate({ body: cancelSchema }),
+  asyncHandler(expensesController.cancelExpense),
 );

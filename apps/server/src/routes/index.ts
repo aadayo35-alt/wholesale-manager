@@ -15,6 +15,7 @@ import {
 } from './catalogue.routes.js';
 import {
   adjustmentsRouter,
+  expensesRouter,
   ledgerRouter,
   paymentsRouter,
   reportsRouter,
@@ -37,3 +38,4 @@ apiRouter.use('/', adjustmentsRouter);
 apiRouter.use('/', returnsRouter);
 apiRouter.use('/', ledgerRouter);
 apiRouter.use('/', reportsRouter);
+apiRouter.use('/', expensesRouter);

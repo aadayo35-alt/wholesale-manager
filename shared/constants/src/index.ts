@@ -63,6 +63,26 @@ export const STOCK_ADJUSTMENT_TYPES = ['ADD', 'SUBTRACT', 'SET'] as const;
 export type StockAdjustmentType = (typeof STOCK_ADJUSTMENT_TYPES)[number];
 
 /**
+ * The kinds of money the shop spends.
+ *
+ * EXPENSE is an expense of the shop, SALARY is a salary that is paid and RENT
+ * is the rent of the shop. Each kind has its own account in the book.
+ */
+export const EXPENSE_KINDS = ['EXPENSE', 'SALARY', 'RENT'] as const;
+export type ExpenseKind = (typeof EXPENSE_KINDS)[number];
+
+/**
+ * The ways an expense can be paid.
+ *
+ * Only the methods that move a real account of the shop are allowed: cash in
+ * hand, the bank, Easypaisa and JazzCash. A cheque or a card is left out on
+ * purpose, because the money of a cheque does not leave the cash of the shop
+ * on the day the expense is written.
+ */
+export const EXPENSE_PAYMENT_METHODS = ['CASH', 'BANK_TRANSFER', 'EASYPAISA', 'JAZZCASH'] as const;
+export type ExpensePaymentMethod = (typeof EXPENSE_PAYMENT_METHODS)[number];
+
+/**
  * The kinds of entry that appear in the khata of a customer or a supplier.
  *
  * An invoice adds to what is owed, a return and a payment take away from it.
@@ -139,6 +159,13 @@ export const ACCOUNT_CODES = {
 } as const;
 
 export type AccountCode = (typeof ACCOUNT_CODES)[keyof typeof ACCOUNT_CODES];
+
+/** The account of the book that a kind of expense is written to. */
+export const EXPENSE_KIND_ACCOUNTS: Record<ExpenseKind, string> = {
+  EXPENSE: ACCOUNT_CODES.EXPENSES,
+  SALARY: ACCOUNT_CODES.SALARIES,
+  RENT: ACCOUNT_CODES.RENT,
+};
 
 /**
  * The kinds of entry that can be posted to the general ledger.
@@ -226,6 +253,7 @@ export const SOCKET_EVENTS = {
   PAYMENT_CREATED: 'payment:created',
   ADJUSTMENT_CREATED: 'adjustment:created',
   RETURN_CREATED: 'return:created',
+  EXPENSE_CREATED: 'expense:created',
 } as const;
 
 export type SocketEvent = (typeof SOCKET_EVENTS)[keyof typeof SOCKET_EVENTS];
@@ -249,6 +277,14 @@ export const NAVIGATION: NavigationItem[] = [
   { key: 'customers', label: 'Customers', path: '/customers', icon: 'Users', group: 'management' },
   { key: 'suppliers', label: 'Suppliers', path: '/suppliers', icon: 'Factory', group: 'management' },
   { key: 'payments', label: 'Payments', path: '/payments', icon: 'Banknote', group: 'management' },
+  {
+    key: 'expenses',
+    label: 'Expenses',
+    path: '/expenses',
+    icon: 'Receipt',
+    group: 'management',
+    roles: [ROLES.OWNER, ROLES.MANAGER],
+  },
   { key: 'ledger', label: 'Ledger', path: '/ledger', icon: 'BookOpen', group: 'management' },
   { key: 'reports', label: 'Reports', path: '/reports', icon: 'BarChart3', group: 'management' },
   { key: 'settings', label: 'Settings', path: '/settings', icon: 'Settings', group: 'system' },

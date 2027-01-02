@@ -10,6 +10,8 @@ import type {
   AccountCode,
   AccountType,
   BusinessCategory,
+  ExpenseKind,
+  ExpensePaymentMethod,
   JournalSourceType,
   LedgerEntryType,
   PaymentDirection,
@@ -22,7 +24,7 @@ import type {
   Unit,
 } from '@wholesale/constants';
 
-export type { LedgerEntryType } from '@wholesale/constants';
+export type { ExpenseKind, ExpensePaymentMethod, LedgerEntryType } from '@wholesale/constants';
 
 /* -------------------------------------------------------------------------- */
 /* General ledger                                                             */
@@ -412,6 +414,30 @@ export interface Payment {
   reversedAt?: string | null;
   reversalReason?: string | null;
   paidAt: string;
+  createdAt: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Expenses                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface Expense {
+  id: string;
+  number: string;
+  /** EXPENSE, SALARY or RENT. */
+  kind: ExpenseKind;
+  category: string;
+  amount: number;
+  /** The day the money was spent. */
+  expenseDate: string;
+  note: string | null;
+  paymentMethod: ExpensePaymentMethod;
+  /** The account of the book the money was spent on. */
+  accountCode: string;
+  /** ACTIVE while the expense is in the book, CANCELLED after it was undone. */
+  status: string;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   createdAt: string;
 }
 

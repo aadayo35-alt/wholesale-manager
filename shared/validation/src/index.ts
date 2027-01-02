@@ -9,6 +9,8 @@ import { z } from 'zod';
 import {
   ALLOCATION_TARGET_TYPES,
   BUSINESS_CATEGORIES,
+  EXPENSE_KINDS,
+  EXPENSE_PAYMENT_METHODS,
   LEDGER_ENTRY_TYPES,
   MIN_PASSWORD_LENGTH,
   PAYMENT_DIRECTIONS,
@@ -358,6 +360,35 @@ export const stockAdjustmentReasonSchema = z.enum(
   STOCK_ADJUSTMENT_REASONS as unknown as [string, ...string[]]
 ).transform((value) => value as (typeof STOCK_ADJUSTMENT_REASONS)[number]);
 
+export const expenseKindSchema = z
+  .enum(EXPENSE_KINDS as unknown as [string, ...string[]])
+  .transform((value) => value as (typeof EXPENSE_KINDS)[number]);
+
+export const expensePaymentMethodSchema = z
+  .enum(EXPENSE_PAYMENT_METHODS as unknown as [string, ...string[]])
+  .transform((value) => value as (typeof EXPENSE_PAYMENT_METHODS)[number]);
+
+export const createExpenseSchema = z.object({
+  /// EXPENSE, SALARY or RENT.
+  kind: expenseKindSchema,
+  /// What the money was spent on, for example "Electricity".
+  category: z.string().trim().min(1, 'Enter a category').max(120),
+  /// The money that was spent. It is always more than zero.
+  amount: z.coerce.number().positive('Amount must be greater than zero').max(1_000_000_000),
+  /// The day the money was spent.
+  expenseDate: z.coerce.date(),
+  note: z.string().trim().max(1000).optional().nullable(),
+  /// The way the money was paid.
+  paymentMethod: expensePaymentMethodSchema,
+});
+
+export const expenseListQuerySchema = listQuerySchema.extend({
+  /// Only the expenses of this kind are shown.
+  kind: expenseKindSchema.optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+
 export const createStockAdjustmentSchema = z
   .object({
     productId: z.string().cuid('Select a product'),
@@ -462,3 +493,5 @@ export type CreatePurchaseReturnInput = z.infer<typeof createPurchaseReturnSchem
 export type LedgerQuery = z.infer<typeof ledgerQuerySchema>;
 export type ReportQuery = z.infer<typeof reportQuerySchema>;
 export type CancelInput = z.infer<typeof cancelSchema>;
+export type CreateExpenseInput = z.infer<typeof createExpenseSchema>;
+export type ExpenseListQuery = z.infer<typeof expenseListQuerySchema>;

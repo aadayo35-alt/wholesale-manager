@@ -324,13 +324,24 @@ export async function cancelPurchase(
       });
     }
 
-    await reversePaymentsOfInvoice(
+       const reversedPayments = await reversePaymentsOfInvoice(
       tx,
       'PURCHASE',
       purchase.id,
       `Purchase ${purchase.referenceNumber} cancelled`,
       reason,
     );
+
+	
+    // The book is undone with the bill, in the same transaction.
+    await reverseInvoiceEntries(
+      tx,
+      'PURCHASE',
+      purchase.id,
+      purchase.supplierId,
+      reversedPayments,
+      `Purchase ${purchase.referenceNumber} cancelled`,
+    );	
 
     await tx.purchase.update({
       where: { id: purchase.id },

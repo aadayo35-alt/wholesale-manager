@@ -10,35 +10,9 @@
  * The backfill can be run as often as you like: every entry is written with
  * a source id, and the second run finds it and does nothing.
  */
-import path from 'node:path';
-import { readFileSync } from 'node:fs';
-import { config as loadEnv } from 'dotenv';
 import { prisma } from '../lib/prisma.js';
 import { collectProof, runBackfill } from '../services/accounting-backfill.service.js';
 import { ensureChartOfAccounts, trialBalance } from '../services/accounting.service.js';
-
-function findRepoRoot(start: string): string {
-  let current = start;
-  for (let depth = 0; depth < 6; depth += 1) {
-    const marker = path.join(current, 'package.json');
-    try {
-      const content = readFileSync(marker, 'utf8');
-      if (JSON.parse(content).name === 'wholesale-manager') return current;
-    } catch {
-      // Keep looking upwards.
-    }
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  return start;
-}
-
-const repoRoot = findRepoRoot(process.cwd());
-const serverRoot = path.join(repoRoot, 'apps', 'server');
-
-loadEnv({ path: path.join(repoRoot, '.env') });
-loadEnv({ path: path.join(serverRoot, '.env'), override: true });
 
 function printProof(proof: { what: string; books: number; expected: number; ok: boolean }[]) {
   console.log('');
